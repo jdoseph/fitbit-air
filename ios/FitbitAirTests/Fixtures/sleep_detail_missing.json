@@ -1,0 +1,67 @@
+{
+  "date": "2026-03-01",
+  "sleep_score": {
+    "value": null,
+    "status": "missing_data",
+    "detail": "No sleep record for this date."
+  },
+  "duration": {
+    "time_in_bed_min": null,
+    "time_asleep_min": null,
+    "efficiency_pct": null,
+    "start_time": null,
+    "end_time": null,
+    "status": "missing_data",
+    "detail": "No sleep record for this date."
+  },
+  "stages": {
+    "awake_min": null,
+    "light_min": null,
+    "deep_min": null,
+    "rem_min": null,
+    "total_stage_min": null,
+    "total_asleep_stage_min": null,
+    "restorative_min": null,
+    "awake_pct": null,
+    "light_pct": null,
+    "deep_pct": null,
+    "rem_pct": null,
+    "restorative_pct": null,
+    "to_fall_asleep_min": null,
+    "after_wake_up_min": null,
+    "status": "missing_data",
+    "detail": "No sleep stage breakdown recorded for this date."
+  },
+  "need_and_debt": {
+    "base_need_min": 480,
+    "debt_min": null,
+    "debt_contribution_min": null,
+    "strain_contribution_min": null,
+    "recommended_need_min": null,
+    "nights_counted": 0,
+    "window_days": 7,
+    "status": "missing_data",
+    "detail": "No sleep records in the 7-day window."
+  },
+  "consistency": {
+    "value": null,
+    "bedtime_sd_min": null,
+    "wake_sd_min": null,
+    "typical_bedtime": null,
+    "typical_wake_time": null,
+    "nights_counted": 0,
+    "window_days": 7,
+    "status": "missing_data",
+    "detail": "No sleep start/end timestamps in the last 7 days."
+  },
+  "bedtime_coach": {
+    "suggested_bedtime": "22:30",
+    "target_wake_time": "07:00",
+    "target_sleep_min": 480,
+    "target_in_bed_min": 510,
+    "basis": "default_schedule",
+    "rationale": "Using a default 07:00 wake time and 480 min sleep need (+30 min wind-down). Log at least 4 nights with sleep times to personalize.",
+    "status": "ok",
+    "detail": null
+  }
+}

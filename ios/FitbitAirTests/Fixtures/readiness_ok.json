@@ -1,0 +1,13 @@
+{
+  "date": "2026-03-01",
+  "readiness": {
+    "value": 75,
+    "zone": "green",
+    "recovery_score": 80,
+    "recovery_zone": "green",
+    "sleep_debt_min": 60,
+    "debt_penalty": 5,
+    "status": "ok",
+    "detail": null
+  }
+}
