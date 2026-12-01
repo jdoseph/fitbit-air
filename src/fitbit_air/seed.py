@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-from fitbit_air import config, db
+from fitbit_air import config, db, sleep_vitals_db
 from fitbit_air.models import SeedSummary
 from fitbit_air.timeutil import today_chicago
 
@@ -64,6 +64,7 @@ def seed_database(
         )
 
         workout_rows = 0
+        seeded_nights: list[tuple[date, int, int]] = []
         for offset in range(days):
             day = start_date + timedelta(days=offset)
 
@@ -72,6 +73,7 @@ def seed_database(
             time_asleep = min(time_in_bed, round(time_in_bed * rng.uniform(0.82, 0.96)))
             sleep_need = None if rng.random() < NULL_SLEEP_NEED_PROBABILITY else 480
             db.upsert_sleep(conn, day, time_in_bed, time_asleep, sleep_need, commit=False)
+            seeded_nights.append((day, time_in_bed, time_asleep))
 
             # Resting HR and HRV
             rhr = round(_clamp(rng.gauss(55.0, 2.5), 49.0, 62.0), 1)
@@ -105,6 +107,10 @@ def seed_database(
                     commit=False,
                 )
                 workout_rows += 1
+
+        # Slice 5: stages + nightly vitals from an isolated RNG (Slice 1 rows unchanged).
+        sleep_vitals_db.clear_sleep_vitals_tables(conn, commit=False)
+        sleep_vitals_db.seed_sleep_vitals(conn, seeded_nights, seed=seed, commit=False)
 
     return SeedSummary(
         db_path=Path(db_path),

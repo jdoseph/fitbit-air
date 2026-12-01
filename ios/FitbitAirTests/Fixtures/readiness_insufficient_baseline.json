@@ -1,0 +1,13 @@
+{
+  "date": "2026-01-01",
+  "readiness": {
+    "value": null,
+    "zone": null,
+    "recovery_score": null,
+    "recovery_zone": null,
+    "sleep_debt_min": null,
+    "debt_penalty": null,
+    "status": "insufficient_baseline",
+    "detail": "Need at least 7 baseline days in the prior 30 days (have HRV=0, RHR=0)."
+  }
+}

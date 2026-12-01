@@ -196,6 +196,32 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/status   # jobs + l
   tailscale serve reset
   ```
 
+## Sleep & Vitals
+
+Slice 5 adds a full Sleep screen (sleep stages, sleep need & 7-day sleep debt, weekly consistency, and a
+rule-based bedtime suggestion) and a Readiness & Vitals screen (a unified Readiness score from Recovery minus
+sleep debt, plus nightly breathing rate, blood oxygen, and skin temperature compared with your last 30 nights).
+Full design: [`docs/specs/slice-05-sleep-vitals.md`](docs/specs/slice-05-sleep-vitals.md).
+
+1. **Seed sample data:** `uv run fitbit-air-seed` fills the last 60 days (ending today) with sleep stages,
+   nightly vitals, a few out-of-range alert nights (including a skin-temperature warning today), and some
+   nights with no SpO2 reading (including yesterday), so every screen state is visible right away.
+2. **Try the new routes with your API token:**
+
+   ```bash
+   TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/sleep
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/vitals
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/readiness
+   ```
+
+   Add `?date=YYYY-MM-DD` to look at another day; without it, each route uses today in `America/Chicago`.
+3. **Open it on your iPhone:** after updating/re-sideloading the latest unsigned `FitbitAir.ipa`, tap the
+   **Sleep** card on Today for stages, sleep need/debt, consistency, and tonight's bedtime suggestion, or tap
+   **Readiness & Vitals** for your unified Readiness score, nightly breathing rate, blood oxygen, skin
+   temperature, and any alerts. Alerts appear in the app only (no texts or push notifications), and a missing
+   SpO2 night is shown as missing data, never as an alert. Fitbit Air has no ECG.
+
 ## Google Health Sync
 
 Fitbit Air imports real wearable data from the **Google Health API v4** (`https://health.googleapis.com`)
@@ -284,5 +310,3 @@ When `fitbit-air-sync` exits with code `3` reporting an expired token (`invalid_
 `http://127.0.0.1:8000/auth/google/start` in a browser on your Mac (convenient to do alongside the weekly iOS sideload).
 If it exits with code `3` because `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` are not set,
 re-authorizing won't help. Add both to `~/.config/fitbit-air/env` and restart the service first.
-
-
