@@ -1,7 +1,8 @@
 """Stdlib-only env-file loader and typed config readers.
 
-``load_env_file`` is invoked explicitly by ``fitbit-air-serve``; it is never run on
-import, so tests never pick up a developer's personal ``~/.config/fitbit-air/env``.
+``load_env_file`` is invoked explicitly by ``fitbit-air-serve`` and ``fitbit-air-seed``
+``main()``; it is never run on import, so tests never pick up a developer's personal
+``~/.config/fitbit-air/env``.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ import os
 from pathlib import Path
 
 DEFAULT_ENV_FILE = "~/.config/fitbit-air/env"
+# Single shared default so ``fitbit-air-seed``, ``fitbit-air-serve`` and the API agree.
+DEFAULT_DB_PATH = "~/.local/share/fitbit-air/fitbit_air.db"
 DEFAULT_BACKUP_DIR = "~/.local/share/fitbit-air/backups"
 DEFAULT_BACKUP_RETENTION = 14
 DEFAULT_HOST = "127.0.0.1"
@@ -44,7 +47,7 @@ def parse_env_text(text: str) -> dict[str, str]:
 
 
 def load_env_file(path: str | os.PathLike[str] | None, *, override: bool = False) -> dict[str, str]:
-    """Load ``path`` into ``os.environ``; existing env values win unless ``override``.
+    """Load ``path`` into ``os.environ``; existing non-blank env values win unless ``override``.
 
     Returns the values that were applied. A missing file is not an error.
     """
@@ -57,11 +60,18 @@ def load_env_file(path: str | os.PathLike[str] | None, *, override: bool = False
     for key, value in parse_env_text(file.read_text(encoding="utf-8")).items():
         if key in PATH_KEYS and value:
             value = os.path.expanduser(value)
-        if not override and key in os.environ:
+        # A blank existing value counts as unset (matches ``get_str``), so it does not
+        # mask the env file's value.
+        if not override and os.environ.get(key, "").strip():
             continue
         os.environ[key] = value
         applied[key] = value
     return applied
+
+
+def env_file_path(explicit: str | None = None) -> str:
+    """Env file to load: ``explicit``, else ``$FITBIT_AIR_ENV_FILE``, else :data:`DEFAULT_ENV_FILE`."""
+    return explicit or get_str("FITBIT_AIR_ENV_FILE") or DEFAULT_ENV_FILE
 
 
 def get_str(name: str, default: str = "") -> str:
@@ -85,6 +95,11 @@ def get_int(name: str, default: int, *, minimum: int | None = None) -> int:
     if minimum is not None and value < minimum:
         return default
     return value
+
+
+def db_path() -> str:
+    """SQLite path: ``$FITBIT_AIR_DB`` (empty = unset), else :data:`DEFAULT_DB_PATH`; ``~`` expanded."""
+    return str(get_path("FITBIT_AIR_DB", DEFAULT_DB_PATH))
 
 
 def api_token() -> str:

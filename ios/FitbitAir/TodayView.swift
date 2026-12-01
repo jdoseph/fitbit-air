@@ -246,7 +246,7 @@ private struct EmptyDataBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("No data for today yet")
                     .font(.subheadline.weight(.semibold))
-                Text("Seed the backend database, e.g. `uv run fitbit-air-seed --db fitbit_air.db`, then pull to refresh.")
+                Text("On the server, run `uv run fitbit-air-seed` (seeds the same DB the server uses), then pull to refresh.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }

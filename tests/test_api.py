@@ -231,8 +231,13 @@ def test_acwr_zero_chronic_load_from_db(client, db_path) -> None:
     )
 
 
-def test_empty_db_env_is_treated_as_unset(monkeypatch) -> None:
+def test_empty_db_env_is_treated_as_unset(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    expected = str(tmp_path / ".local/share/fitbit-air/fitbit_air.db")
+    assert DEFAULT_DB_PATH == "~/.local/share/fitbit-air/fitbit_air.db"
     monkeypatch.setenv("FITBIT_AIR_DB", "")
-    assert get_db_path() == DEFAULT_DB_PATH
+    assert get_db_path() == expected
     monkeypatch.delenv("FITBIT_AIR_DB")
-    assert get_db_path() == DEFAULT_DB_PATH
+    assert get_db_path() == expected
+    monkeypatch.setenv("FITBIT_AIR_DB", "~/x.db")
+    assert get_db_path() == str(tmp_path / "x.db")

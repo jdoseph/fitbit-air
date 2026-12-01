@@ -36,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    env_file = args.env_file or os.environ.get("FITBIT_AIR_ENV_FILE") or config.DEFAULT_ENV_FILE
+    env_file = config.env_file_path(args.env_file)
     config.load_env_file(env_file)
 
     if not config.api_token():
@@ -52,7 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from fitbit_air.api import app, get_db_path
 
-    db_path = os.path.expanduser(get_db_path())
+    db_path = get_db_path()
     os.environ["FITBIT_AIR_DB"] = db_path
     with closing(db.get_connection(db_path)):
         pass  # create + migrate

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 from contextlib import closing
@@ -12,7 +11,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from fitbit_air import db, scoring
+from fitbit_air import config, db, scoring
 from fitbit_air.auth import BearerAuthMiddleware, require_bearer_token
 from fitbit_air.jobs import compute_freshness, job_status_out, list_job_states
 from fitbit_air.models import (
@@ -27,11 +26,11 @@ from fitbit_air.models import (
 )
 from fitbit_air.timeutil import APP_TIMEZONE_NAME, format_utc_iso, now_utc, today_chicago
 
-DEFAULT_DB_PATH = "fitbit_air.db"
+DEFAULT_DB_PATH = config.DEFAULT_DB_PATH
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Fail-closed: ASGI middleware enforces bearer auth before routing/redirects on
-# every path except ``GET /health`` and ``GET /health/``; built-in docs are disabled.
+# every path except ``GET``/``HEAD`` on ``/health`` and ``/health/``; built-in docs are disabled.
 app = FastAPI(
     title="Fitbit Air",
     version="0.1.0",
@@ -46,9 +45,11 @@ app.add_middleware(BearerAuthMiddleware)
 def get_db_path() -> str:
     """Resolve the SQLite path per request from ``FITBIT_AIR_DB``.
 
-    An empty value is treated as unset so we never open SQLite's unnamed temp DB.
+    An empty value is treated as unset (so we never open SQLite's unnamed temp DB) and
+    falls back to the shared :data:`fitbit_air.config.DEFAULT_DB_PATH`, the same file
+    ``fitbit-air-seed`` writes by default.
     """
-    return os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH
+    return config.db_path()
 
 
 def _now_utc() -> datetime:
@@ -158,8 +159,9 @@ def build_today(conn: sqlite3.Connection, target: date) -> TodayResponse:
 # --- Routes ---------------------------------------------------------------------------
 
 
-@app.get("/health")
-@app.get("/health/", include_in_schema=False)
+# HEAD is accepted (and public) for liveness probes; Starlette drops the body.
+@app.api_route("/health", methods=["GET", "HEAD"])
+@app.api_route("/health/", methods=["GET", "HEAD"], include_in_schema=False)
 def health() -> dict[str, str]:
     return {"status": "ok"}
 

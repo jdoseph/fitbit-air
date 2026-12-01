@@ -13,26 +13,36 @@ uv sync
 
 ## Seed sample data
 
-Generates 60 deterministic days ending **today** (`--end-date` defaults to the current local date),
+Generates 60 deterministic days ending **today in America/Chicago** (the same "today" `GET /today` uses),
 so `GET /today` has data immediately:
 
 ```bash
-uv run fitbit-air-seed --db fitbit_air.db   # flags: --days 60 --seed 42 --end-date YYYY-MM-DD
+uv run fitbit-air-seed   # optional flags: --days 60 --seed 42 --end-date YYYY-MM-DD --db PATH
 ```
+
+This seeds the **same database the server uses**: `$FITBIT_AIR_DB` from your environment or from the
+env file (`$FITBIT_AIR_ENV_FILE`, else `~/.config/fitbit-air/env`, written by the install script), else the
+default `~/.local/share/fitbit-air/fitbit_air.db`. Pass `--db PATH` only to override that on purpose.
 
 Pass `--end-date 2026-03-01` to reproduce the fixed Slice 1 window (2026-01-01 .. 2026-03-01).
 `seed_database()` in Python still defaults to `2026-03-01`.
 
-`--db` defaults to `$FITBIT_AIR_DB`, else `fitbit_air.db`.
-
 ## Run the API
 
+For the always-on Mac service use `fitbit-air-serve` (see [Local Server & Tailscale Access](#local-server--tailscale-access-slice-3)).
+For a quick foreground run against the same default DB:
+
 ```bash
-FITBIT_AIR_DB=fitbit_air.db uv run uvicorn fitbit_air.api:app
-curl 'http://127.0.0.1:8000/today?date=2026-03-01'
+uv run fitbit-air-serve --no-jobs
+TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8000/today'
 ```
 
-`GET /today?date=YYYY-MM-DD` returns sleep, strain, recovery and ACWR (date defaults to today).
+`fitbit-air-serve` needs `FITBIT_AIR_API_TOKEN` (from the env file or your shell). It reads
+`FITBIT_AIR_DB` the same way `fitbit-air-seed` does, so both default to
+`~/.local/share/fitbit-air/fitbit_air.db`.
+
+`GET /today?date=YYYY-MM-DD` returns sleep, strain, recovery and ACWR (date defaults to today in America/Chicago).
 
 ## Test
 
@@ -76,12 +86,16 @@ Free Apple ID limits:
 
 ### 4. Run the backend on your LAN (same Wi-Fi)
 
-With the iPhone and your Mac/PC on the same Wi-Fi network, seed and bind Uvicorn to all interfaces:
+With the iPhone and your Mac/PC on the same Wi-Fi network, seed the default DB and bind to all interfaces
+(both commands use `$FITBIT_AIR_DB` / the env file, else `~/.local/share/fitbit-air/fitbit_air.db`):
 
 ```bash
-uv run fitbit-air-seed --db fitbit_air.db
-FITBIT_AIR_DB=fitbit_air.db uv run uvicorn fitbit_air.api:app --host 0.0.0.0 --port 8000
+uv run fitbit-air-seed
+uv run fitbit-air-serve --no-jobs --host 0.0.0.0 --port 8000
 ```
+
+Slice 3 requires a bearer token on every route except `/health`; prefer the loopback-only service plus
+Tailscale described below over binding to `0.0.0.0`.
 
 Allow incoming connections if your OS firewall prompts.
 
@@ -139,6 +153,9 @@ uv sync && ./scripts/install-launchagent.sh
   ```bash
   grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env
   ```
+
+- Optional sample data (from the repo directory): `uv run fitbit-air-seed`. It reads the same env file, so it
+  writes to the service's `FITBIT_AIR_DB` (default `~/.local/share/fitbit-air/fitbit_air.db`); no `--db` needed.
 
 To run in the foreground instead (e.g. for debugging): `uv run fitbit-air-serve` (flags: `--env-file`,
 `--host`, `--port`, `--no-jobs`).
