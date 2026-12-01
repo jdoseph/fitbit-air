@@ -48,6 +48,11 @@ def _call(c: TestClient, method: str, path: str, **kw):
     return c.request(method, path, **kw)
 
 
+def _url(c: TestClient, path: str) -> str:
+    # Absolute URL so httpx doesn't parse "//health" as a scheme-relative URL (host "health").
+    return f"{str(c.base_url).rstrip('/')}{path}"
+
+
 def _assert_401(resp) -> None:
     assert resp.status_code == 401
     assert resp.headers["WWW-Authenticate"] == "Bearer"
@@ -72,8 +77,22 @@ def test_health_public_even_when_token_unset(db_path, monkeypatch, path) -> None
 
 
 @pytest.mark.parametrize("path", ["/health", "/health/"])
-def test_health_non_get_requires_auth(anon, path) -> None:
-    _assert_401(anon.post(path, follow_redirects=False))
+@pytest.mark.parametrize("token_env", [TOKEN, None])
+def test_health_head_is_public(db_path, monkeypatch, path, token_env) -> None:
+    # Liveness probes often use HEAD; it must not require a token (or the server token).
+    if token_env is None:
+        monkeypatch.delenv("FITBIT_AIR_API_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("FITBIT_AIR_API_TOKEN", token_env)
+    resp = TestClient(app).head(path, follow_redirects=False)
+    assert resp.status_code == 200
+    assert resp.content == b""
+
+
+@pytest.mark.parametrize("path", ["/health", "/health/"])
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+def test_health_non_get_head_requires_auth(anon, path, method) -> None:
+    _assert_401(anon.request(method, path, follow_redirects=False))
 
 
 @pytest.mark.parametrize("path", ["/health-foo", "/health/foo"])
@@ -176,6 +195,110 @@ def test_trailing_slash_protected_paths_401_not_307(anon, db_path, monkeypatch, 
     _assert_401(TestClient(app).get(path, follow_redirects=False))
 
 
+# --- Bypass matrix (fail-closed: 401 without a valid token, never a 307 skip) -----------
+
+BYPASS_CASES = [
+    # case variants are not public (exact, case-sensitive match)
+    ("GET", "/Health"),
+    ("GET", "/HEALTH"),
+    ("GET", "/Health/"),
+    ("GET", "/Docs"),
+    ("HEAD", "/HEALTH"),
+    # double slash
+    ("GET", "//health"),
+    ("GET", "//health/"),
+    ("HEAD", "//health"),
+    ("GET", "//today"),
+    # disabled docs
+    ("GET", "/docs"),
+    ("GET", "/redoc"),
+    ("GET", "/openapi.json"),
+    ("GET", "/docs/oauth2-redirect"),
+    # trailing-slash redirects
+    ("GET", "/today/"),
+    ("GET", "/profile/"),
+    ("HEAD", "/today/"),
+    # HEAD / OPTIONS on protected paths
+    ("HEAD", "/today"),
+    ("HEAD", "/profile"),
+    ("HEAD", "/status"),
+    ("OPTIONS", "/today"),
+    ("OPTIONS", "/profile"),
+    ("OPTIONS", "/status"),
+    # OPTIONS on health is not a public method
+    ("OPTIONS", "/health"),
+    ("OPTIONS", "/health/"),
+    # percent-encoded paths that decode to protected routes
+    ("GET", "/%74oday"),
+    ("GET", "/%70rofile"),
+    ("GET", "/%73tatus"),
+    ("GET", "/%64ocs"),
+    ("HEAD", "/%74oday"),
+]
+BYPASS_IDS = [f"{m} {p}" for m, p in BYPASS_CASES]
+
+
+@pytest.mark.parametrize(("method", "path"), BYPASS_CASES, ids=BYPASS_IDS)
+@pytest.mark.parametrize(
+    "auth",
+    [None, "Bearer wrong-token", f"Basic {TOKEN}", f"Token {TOKEN}"],
+    ids=["no-header", "wrong-token", "basic", "token-scheme"],
+)
+def test_bypass_attempts_401_without_valid_token(anon, method, path, auth) -> None:
+    headers = {"Authorization": auth} if auth is not None else {}
+    resp = anon.request(method, _url(anon, path), headers=headers, follow_redirects=False)
+    _assert_401(resp)
+    assert "location" not in resp.headers
+
+
+@pytest.mark.parametrize(("method", "path"), BYPASS_CASES, ids=BYPASS_IDS)
+@pytest.mark.parametrize("env_value", [None, "", "   "])
+def test_bypass_attempts_401_when_server_token_unset(db_path, monkeypatch, method, path, env_value) -> None:
+    if env_value is None:
+        monkeypatch.delenv("FITBIT_AIR_API_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("FITBIT_AIR_API_TOKEN", env_value)
+    c = TestClient(app)
+    resp = c.request(
+        method, _url(c, path), headers={"Authorization": f"Bearer {TOKEN}"}, follow_redirects=False
+    )
+    _assert_401(resp)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "/today"), ("GET", "/profile"), ("GET", "/status"), ("GET", "/health-foo"), ("GET", "//today")],
+)
+@pytest.mark.parametrize(
+    "values",
+    [[f"Bearer {TOKEN}", f"Bearer {TOKEN}"], [f"Bearer {TOKEN}", "Bearer wrong"], ["Bearer wrong", f"Bearer {TOKEN}"]],
+    ids=["same-twice", "valid-then-wrong", "wrong-then-valid"],
+)
+def test_duplicate_authorization_headers_401(anon, method, path, values) -> None:
+    headers = [("Authorization", v) for v in values]
+    _assert_401(anon.request(method, _url(anon, path), headers=headers, follow_redirects=False))
+
+
+@pytest.mark.parametrize("path", ["/%68ealth", "/%68ealth/", "/health%2F", "/%48ealth"])
+def test_percent_encoded_health_pins_actual_behavior(anon, path) -> None:
+    # The client/ASGI layer decodes the path before the middleware sees it. Anything that
+    # decodes to exactly ``/health`` or ``/health/`` reaches the liveness route (and only
+    # ever returns {"status": "ok"}); anything else (``/%48ealth`` -> ``/Health``) is 401.
+    resp = anon.get(path, follow_redirects=False)
+    if path == "/%48ealth":
+        _assert_401(resp)
+    else:
+        assert resp.status_code == 200
+        assert resp.json() == {"status": "ok"}
+
+
+def test_valid_token_on_bypass_variants_does_not_reach_data(client) -> None:
+    # With a valid token, variants route normally (unknown variants 404) rather than
+    # being rewritten onto a data route.
+    for path in ("//today", "//health", "//health/", "/HEALTH", "/docs"):
+        assert client.get(_url(client, path), follow_redirects=False).status_code == 404, path
+
+
 def test_require_bearer_token_exported_and_consistent(monkeypatch) -> None:
     def _req(method: str, path: str, auth: str | None = None) -> Request:
         headers = [(b"authorization", auth.encode("utf-8"))] if auth is not None else []
@@ -184,7 +307,16 @@ def test_require_bearer_token_exported_and_consistent(monkeypatch) -> None:
     monkeypatch.delenv("FITBIT_AIR_API_TOKEN", raising=False)
     require_bearer_token(_req("GET", "/health"))
     require_bearer_token(_req("GET", "/health/"))
-    for bad in (_req("GET", "/today"), _req("GET", "/health-foo"), _req("POST", "/health")):
+    require_bearer_token(_req("HEAD", "/health"))
+    require_bearer_token(_req("HEAD", "/health/"))
+    for bad in (
+        _req("GET", "/today"),
+        _req("GET", "/health-foo"),
+        _req("POST", "/health"),
+        _req("OPTIONS", "/health"),
+        _req("GET", "/HEALTH"),
+        _req("GET", "//health"),
+    ):
         with pytest.raises(HTTPException) as exc:
             require_bearer_token(bad)
         assert exc.value.status_code == 401

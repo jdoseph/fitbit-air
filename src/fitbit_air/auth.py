@@ -1,4 +1,4 @@
-"""Fail-closed bearer token authentication for every route except ``GET /health``."""
+"""Fail-closed bearer token authentication for every route except ``GET``/``HEAD /health``."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ _UNAUTHORIZED_HEADERS = {"WWW-Authenticate": "Bearer"}
 # Routes reachable without a token (liveness only: no data, no DB, no secrets).
 # Exact paths only -- never prefix-match (e.g. ``/health-foo`` stays protected).
 PUBLIC_PATHS = frozenset({"/health", "/health/"})
+# HEAD is allowed for liveness probes; every other method on PUBLIC_PATHS needs a token.
+PUBLIC_METHODS = frozenset({"GET", "HEAD"})
 
 
 def _unauthorized() -> HTTPException:
@@ -36,8 +38,11 @@ def _unauthorized_response() -> JSONResponse:
 
 
 def is_public_request(method: str, path: str) -> bool:
-    """Return True iff the request targets public ``GET /health`` (or ``GET /health/``)."""
-    return method.upper() == "GET" and path in PUBLIC_PATHS
+    """Return True iff the request is ``GET``/``HEAD`` on ``/health`` (or ``/health/``).
+
+    Exact, case-sensitive path match: ``/HEALTH``, ``//health`` etc. stay protected.
+    """
+    return method.upper() in PUBLIC_METHODS and path in PUBLIC_PATHS
 
 
 def _extract_authorization(headers: Headers | Mapping[str, str]) -> str | None:
@@ -74,7 +79,7 @@ def require_bearer_token(request: Request) -> None:
     """FastAPI dependency: 401 unless ``Authorization: Bearer <FITBIT_AIR_API_TOKEN>``.
 
     Shares validation with :class:`BearerAuthMiddleware` so route-level and
-    HTTP/ASGI middleware enforcement stay consistent. Only ``GET`` on
+    HTTP/ASGI middleware enforcement stay consistent. Only ``GET``/``HEAD`` on
     :data:`PUBLIC_PATHS` is exempt; an unset/blank token rejects everything.
     """
     if not is_request_authorized(
