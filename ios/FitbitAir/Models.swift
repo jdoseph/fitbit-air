@@ -78,6 +78,24 @@ struct TodayResponse: Decodable, Equatable, Sendable {
     let strain: StrainMetric
     let sleep: SleepMetric
     let acwr: AcwrMetric
+    /// Slice 3 additive field; absent from older backends and Slice 2 fixtures.
+    let freshness: FreshnessInfo?
+
+    init(
+        date: String,
+        recovery: RecoveryMetric,
+        strain: StrainMetric,
+        sleep: SleepMetric,
+        acwr: AcwrMetric,
+        freshness: FreshnessInfo? = nil
+    ) {
+        self.date = date
+        self.recovery = recovery
+        self.strain = strain
+        self.sleep = sleep
+        self.acwr = acwr
+        self.freshness = freshness
+    }
 
     /// True when every baseline-driven metric lacks data (e.g. an unseeded backend DB).
     var looksEmpty: Bool {
@@ -127,6 +145,50 @@ struct AcwrMetric: Decodable, Equatable, Sendable {
         case chronicLoad = "chronic_load"
         case status
         case detail
+    }
+}
+
+/// Slice 3 `freshness` object on `GET /today` / `GET /status`.
+struct FreshnessInfo: Decodable, Equatable, Sendable {
+    let lastSyncedAt: String?  // UTC ISO-8601, e.g. "2026-03-01T13:00:00Z"
+    let isStale: Bool
+    let staleReason: String?
+    let staleThresholdHours: Int
+
+    enum CodingKeys: String, CodingKey {
+        case lastSyncedAt = "last_synced_at"
+        case isStale = "is_stale"
+        case staleReason = "stale_reason"
+        case staleThresholdHours = "stale_threshold_hours"
+    }
+
+    init(lastSyncedAt: String?, isStale: Bool, staleReason: String?, staleThresholdHours: Int) {
+        self.lastSyncedAt = lastSyncedAt
+        self.isStale = isStale
+        self.staleReason = staleReason
+        self.staleThresholdHours = staleThresholdHours
+    }
+
+    /// `lastSyncedAt` parsed as a `Date`, or `nil` if absent/unparseable.
+    var lastSyncedDate: Date? {
+        guard let lastSyncedAt else { return nil }
+        return try? Date(lastSyncedAt, strategy: .iso8601)
+    }
+}
+
+/// Body of `GET /profile` and `PUT /profile`. `name == nil` is omitted on encode,
+/// so the server keeps the stored name.
+struct UserProfilePayload: Codable, Equatable, Sendable {
+    var name: String?
+    var maxHrBpm: Int
+    var defaultRhrBpm: Double
+    var defaultSleepNeedMin: Int
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case maxHrBpm = "max_hr_bpm"
+        case defaultRhrBpm = "default_rhr_bpm"
+        case defaultSleepNeedMin = "default_sleep_need_min"
     }
 }
 

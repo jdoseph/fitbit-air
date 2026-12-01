@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import os
 import random
 from collections.abc import Sequence
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-from fitbit_air import db
+from fitbit_air import config, db
 from fitbit_air.models import SeedSummary
+from fitbit_air.timeutil import today_chicago
 
-DEFAULT_DB_PATH = "fitbit_air.db"
+DEFAULT_DB_PATH = config.DEFAULT_DB_PATH
 DEFAULT_DAYS = 60
 DEFAULT_SEED = 42
 DEFAULT_END_DATE = date(2026, 3, 1)
@@ -120,7 +120,8 @@ def seed_database(
 
 
 def _today() -> date:
-    return date.today()
+    """CLI "today" in America/Chicago, the same day ``GET /today`` defaults to."""
+    return today_chicago()
 
 
 def _parse_date(value: str) -> date:
@@ -142,10 +143,19 @@ def build_parser() -> argparse.ArgumentParser:
         prog="fitbit-air-seed",
         description="Seed a Fitbit Air SQLite database with deterministic sample data.",
     )
+    # No baked-in default: ``main()`` resolves it after loading the env file.
     parser.add_argument(
         "--db",
-        default=os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH,
-        help="SQLite path (default: $FITBIT_AIR_DB, else fitbit_air.db)",
+        default=None,
+        help=(
+            "SQLite path (default: $FITBIT_AIR_DB from the environment or the env file, "
+            f"else {DEFAULT_DB_PATH} -- the same DB fitbit-air-serve uses)"
+        ),
+    )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="env file to load (default: $FITBIT_AIR_ENV_FILE or ~/.config/fitbit-air/env)",
     )
     parser.add_argument("--days", type=_positive_int, default=DEFAULT_DAYS)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
@@ -153,15 +163,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--end-date",
         type=_parse_date,
         default=None,
-        help="last seeded day, YYYY-MM-DD (default: today)",
+        help="last seeded day, YYYY-MM-DD (default: today in America/Chicago)",
     )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    # Same env file as ``fitbit-air-serve`` so a bare ``fitbit-air-seed`` writes to the
+    # DB the server reads. Loaded here, never on import.
+    config.load_env_file(config.env_file_path(args.env_file))
+    db_path = args.db or config.db_path()
     end_date = _today() if args.end_date is None else args.end_date
-    summary = seed_database(args.db, days=args.days, seed=args.seed, end_date=end_date)
+    summary = seed_database(db_path, days=args.days, seed=args.seed, end_date=end_date)
     print(
         f"Seeded {summary.db_path}: {summary.days} days "
         f"({summary.start_date} .. {summary.end_date}), seed={summary.seed}, "
