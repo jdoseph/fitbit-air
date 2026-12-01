@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 
 from fitbit_air import config, db, google_auth, scoring
 from fitbit_air.auth import BearerAuthMiddleware, require_bearer_token
+from fitbit_air.coach_api import router as coach_router
 from fitbit_air.jobs import compute_freshness, job_status_out, list_job_states
 from fitbit_air.models import (
     AcwrOut,
@@ -41,6 +42,7 @@ app = FastAPI(
 )
 app.add_middleware(BearerAuthMiddleware)
 app.include_router(google_auth.router)
+app.include_router(coach_router)
 
 
 def get_db_path() -> str:

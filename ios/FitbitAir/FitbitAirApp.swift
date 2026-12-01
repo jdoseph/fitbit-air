@@ -10,7 +10,12 @@ struct FitbitAirApp: App {
             if isRunningUnitTests {
                 Text("Running unit tests")
             } else {
-                TodayView()
+                TabView {
+                    TodayView()
+                        .tabItem { Label("Today", systemImage: "heart.text.square") }
+                    CoachView()
+                        .tabItem { Label("Coach", systemImage: "sparkles") }
+                }
             }
         }
     }

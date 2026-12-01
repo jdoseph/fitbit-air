@@ -5,6 +5,7 @@ description = "Fitbit Air: personal recovery, strain, sleep and training-load sc
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "anthropic",
     "fastapi",
     "httpx",
     "uvicorn",
