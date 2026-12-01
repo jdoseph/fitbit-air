@@ -28,8 +28,8 @@ enum TodayClientError: Error, Equatable, LocalizedError {
 enum TodayEndpoint {
     static let defaultBaseURL = "http://localhost:8000"
 
-    /// Trims whitespace, strips any trailing slashes, requires an `http`/`https` scheme with a
-    /// host, preserves any sub-path, and appends `/today`.
+    /// Trims whitespace, requires an `http`/`https` scheme with a host, drops any query or
+    /// fragment, strips trailing slashes from the path, preserves any sub-path, and appends `/today`.
     static func makeURL(baseURL: String) throws -> URL {
         var trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") {
@@ -45,9 +45,15 @@ enum TodayEndpoint {
             throw TodayClientError.invalidBaseURL(baseURL)
         }
         components.scheme = scheme
-        components.percentEncodedPath += "/today"
+        // Drop query/fragment first, then strip trailing slashes from the path itself so
+        // `http://host:8000/api/?x=1` becomes `/api/today` (not `/api//today`).
         components.percentEncodedQuery = nil
         components.percentEncodedFragment = nil
+        var path = components.percentEncodedPath
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        components.percentEncodedPath = path + "/today"
         guard let url = components.url else {
             throw TodayClientError.invalidBaseURL(baseURL)
         }

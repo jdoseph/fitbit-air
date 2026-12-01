@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Single-screen dashboard for today's Recovery, Strain, Sleep and ACWR.
 struct TodayView: View {
@@ -15,7 +16,7 @@ struct TodayView: View {
             .refreshable {
                 await viewModel.refresh(baseURL: backendBaseURL)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Fitbit Air")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -195,14 +196,14 @@ private struct MetricCard: View {
         if isOK, let tint {
             return tint.opacity(0.22)
         }
-        return Color(.secondarySystemGroupedBackground)
+        return Color(uiColor: .secondarySystemGroupedBackground)
     }
 
     private var pillBackground: Color {
         if let tint {
             return tint.opacity(0.45)
         }
-        return Color(.tertiarySystemFill)
+        return Color(uiColor: .tertiarySystemFill)
     }
 }
 
@@ -215,7 +216,7 @@ private struct StatusBadge: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color(.tertiarySystemFill)))
+            .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
     }
 }
 

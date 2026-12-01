@@ -292,6 +292,13 @@ final class TodayEndpointTests: XCTestCase {
         XCTAssertEqual(try url("https://host/api"), "https://host/api/today")
     }
 
+    func testQueryAndFragmentAreDroppedBeforeSlashNormalization() throws {
+        XCTAssertEqual(try url("http://host:8000/api/?x=1"), "http://host:8000/api/today")
+        XCTAssertEqual(try url("http://host:8000/api//#frag"), "http://host:8000/api/today")
+        XCTAssertEqual(try url("http://host:8000/?x=1&y=2#f"), "http://host:8000/today")
+        XCTAssertEqual(try url("http://host:8000?x=1"), "http://host:8000/today")
+    }
+
     func testInvalidBaseURLsAreRejected() {
         for bad in ["", "   ", "ftp://host:8000", "file:///tmp", "ws://host", "localhost:8000", "http://", "https:///", "not a url"] {
             XCTAssertThrowsError(try TodayEndpoint.makeURL(baseURL: bad), bad.debugDescription) { error in
