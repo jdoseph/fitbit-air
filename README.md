@@ -96,3 +96,71 @@ Allow incoming connections if your OS firewall prompts.
 The default URL is `http://localhost:8000` (useful in the Simulator). Plain `http://` works for
 `localhost`, LAN IP addresses and `.local` hosts (ATS `NSAllowsLocalNetworking`); any other host must use `https://`.
 Pull down to refresh; if loading fails the error screen shows the attempted URL with **Retry** and **Open Settings**.
+
+## Google Health Sync
+
+Fitbit Air imports real wearable data from the **Google Health API v4** (`https://health.googleapis.com`)
+using single-user OAuth 2.0 in Google Cloud **Testing** mode (no public app verification or annual CASA audit is needed).
+
+### 1. One-time Google Cloud setup
+
+1. Open [Google Cloud Console](https://console.cloud.google.com) and create or select a personal project.
+2. Go to **APIs & Services -> Library**, search for **Google Health API**, and click **Enable**.
+3. Go to **APIs & Services -> OAuth consent screen** (Google Auth Platform):
+   - Set **User Type** to **External** and keep **Publishing status** in **Testing** mode (up to 100 test users; do not publish to production).
+   - Under **Audience / Test users**, add your personal Google email address.
+   - Under **Data Access / Scopes**, add only these 3 read-only Google Health scopes:
+     - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
+     - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
+     - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
+4. Go to **APIs & Services -> Credentials -> Create Credentials -> OAuth client ID**:
+   - Choose **Web application**.
+   - Under **Authorized redirect URIs**, add `http://127.0.0.1:8000/auth/google/callback`.
+   - Copy the generated **Client ID** and **Client Secret**.
+
+### 2. Export environment variables
+
+```bash
+export GOOGLE_OAUTH_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+export GOOGLE_OAUTH_CLIENT_SECRET="your-client-secret"
+
+# Optional overrides (defaults shown):
+export GOOGLE_OAUTH_REDIRECT_URI="http://127.0.0.1:8000/auth/google/callback"
+export FITBIT_AIR_GOOGLE_TOKEN_PATH="$HOME/.config/fitbit-air/google_tokens.json"
+export FITBIT_AIR_DB="fitbit_air.db"
+```
+
+Never commit OAuth credentials, `.env` files, `client_secret*.json`, `google_tokens.json`, or personal SQLite databases to git. Tokens are saved outside the repo (`~/.config/fitbit-air/google_tokens.json`) with `0600` file permissions.
+
+### 3. First authorization
+
+Start the API server:
+
+```bash
+FITBIT_AIR_DB=fitbit_air.db uv run uvicorn fitbit_air.api:app
+```
+
+Open `http://127.0.0.1:8000/auth/google/start` in your browser, click **Continue** through Google's
+"Google hasn't verified this app" Testing-mode warning screen, and approve the 3 read-only permissions.
+The callback saves your tokens locally and returns `{"status": "ok", ...}`.
+
+### 4. First manual sync
+
+```bash
+# Default sync (14-day initial lookback, then automatic catch-up from last synced day - 1 day):
+uv run fitbit-air-sync --db fitbit_air.db
+
+# Sync a specific inclusive America/Chicago date range:
+uv run fitbit-air-sync --db fitbit_air.db --from 2026-03-01 --to 2026-03-08
+
+# Preview fetched counts and workout strain without modifying SQLite:
+uv run fitbit-air-sync --db fitbit_air.db --dry-run
+```
+
+You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--from`, `--to`, `--dry-run`, `--token-path`).
+
+### 5. Weekly re-authorization
+
+Because the Google Cloud OAuth app stays in **Testing** mode, Google expires refresh tokens after **7 days**.
+When `fitbit-air-sync` exits with code `3` reporting an expired token (`invalid_grant`), start the API and
+re-open `http://127.0.0.1:8000/auth/google/start` in your browser (convenient to do alongside the weekly iOS sideload).
