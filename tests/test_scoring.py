@@ -306,3 +306,43 @@ def test_acwr_negative_load_invalid(loads) -> None:
     assert (result.value, result.zone, result.acute_load, result.chronic_load, result.status) == (
         None, None, None, None, "invalid_data",
     )
+
+
+# --- Non-finite inputs (NaN / Inf) -> invalid_data, never raise ----------------------
+
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize("bad", [NAN, INF, -INF], ids=["nan", "inf", "-inf"])
+def test_non_finite_inputs_return_invalid_data(bad: float) -> None:
+    for args in ((bad, 400, 480), (450, bad, 480), (450, 400, bad)):
+        assert score_sleep(*args).status == "invalid_data", args
+        assert score_sleep(*args).value is None
+
+    for workouts, rhr, max_hr in (
+        ([W(bad, 140)], 55.0, 190.0),
+        ([W(30, bad)], 55.0, 190.0),
+        ([W(30, 140)], bad, 190.0),
+        ([W(30, 140)], 55.0, bad),
+    ):
+        r = score_strain(workouts, rhr, max_hr)
+        assert (r.value, r.total_trimp, r.status) == (None, None, "invalid_data")
+
+    for kwargs in (
+        {"hrv_today": bad},
+        {"rhr_today": bad},
+        {"sleep_score": bad},
+        {"hrv_baseline": HRV_B[:-1] + [bad]},
+        {"rhr_baseline": RHR_B[:-1] + [bad]},
+    ):
+        args = {
+            "hrv_today": 66.0, "rhr_today": 51.0, "sleep_score": 89,
+            "hrv_baseline": HRV_B, "rhr_baseline": RHR_B,
+        } | kwargs
+        r = score_recovery(**args)
+        assert (r.value, r.zone, r.status) == (None, None, "invalid_data"), kwargs
+
+    r = score_acwr([50.0] * 27 + [bad])
+    assert (r.value, r.zone, r.acute_load, r.chronic_load, r.status) == (
+        None, None, None, None, "invalid_data",
+    )

@@ -108,6 +108,14 @@ def clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
 
+def _all_finite(*values: float) -> bool:
+    """True iff every value is a finite number (no NaN / +-Inf)."""
+    return all(math.isfinite(v) for v in values)
+
+
+NON_FINITE_DETAIL = "Inputs must be finite numbers (no NaN or infinity)."
+
+
 # --- 1. Sleep ------------------------------------------------------------------
 
 
@@ -119,6 +127,8 @@ def score_sleep(
     """Sleep score 0-100 from duration vs. need (70%) and efficiency (30%)."""
     if time_in_bed_min is None or time_asleep_min is None:
         return SleepScoreResult(None, "missing_data", "No sleep record for this date.")
+    if not _all_finite(time_in_bed_min, time_asleep_min, sleep_need_min):
+        return SleepScoreResult(None, "invalid_data", NON_FINITE_DETAIL)
     if time_in_bed_min <= 0 or sleep_need_min <= 0 or time_asleep_min < 0:
         return SleepScoreResult(
             None,
@@ -172,6 +182,10 @@ def score_strain(
     max_hr_bpm: float = DEFAULT_MAX_HR_BPM,
 ) -> StrainResult:
     """Day strain 0.0-21.0 from log-mapped summed Banister TRIMP."""
+    if not _all_finite(
+        rhr_bpm, max_hr_bpm, *(v for w in workouts for v in (w.duration_min, w.avg_hr_bpm))
+    ):
+        return StrainResult(None, None, "invalid_data", NON_FINITE_DETAIL)
     if max_hr_bpm <= rhr_bpm or rhr_bpm <= 0:
         return StrainResult(
             None,
@@ -226,6 +240,8 @@ def score_recovery(
         return RecoveryResult(
             None, None, "missing_data", f"Missing for this date: {', '.join(missing)}."
         )
+    if not _all_finite(hrv_today, rhr_today, sleep_score, *hrv_baseline, *rhr_baseline):
+        return RecoveryResult(None, None, "invalid_data", NON_FINITE_DETAIL)
     if (
         hrv_today <= 0
         or rhr_today <= 0
@@ -280,6 +296,8 @@ def score_acwr(daily_loads: Sequence[float]) -> AcwrResult:
 
     ``daily_loads`` is ordered oldest -> newest and ends on the target date.
     """
+    if not _all_finite(*daily_loads):
+        return AcwrResult(None, None, None, None, "invalid_data", NON_FINITE_DETAIL)
     if any(load < 0 for load in daily_loads):
         return AcwrResult(
             None, None, None, None, "invalid_data", "Daily loads must be >= 0."
