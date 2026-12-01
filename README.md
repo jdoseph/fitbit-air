@@ -96,3 +96,85 @@ Allow incoming connections if your OS firewall prompts.
 The default URL is `http://localhost:8000` (useful in the Simulator). Plain `http://` works for
 `localhost`, LAN IP addresses and `.local` hosts (ATS `NSAllowsLocalNetworking`); any other host must use `https://`.
 Pull down to refresh; if loading fails the error screen shows the attempted URL with **Retry** and **Open Settings**.
+
+## Local Server & Tailscale Access (Slice 3)
+
+Runs the API on your Mac at login (bound to `127.0.0.1` only, bearer-token protected, `America/Chicago`
+time) and reaches it from the iPhone at home or away over **Tailscale Serve HTTPS**. Full design:
+[`docs/specs/slice-03-local-server.md`](docs/specs/slice-03-local-server.md).
+
+### 1. One-time Tailscale setup (Mac + iPhone)
+
+1. Install **Tailscale** (free **Personal** plan) on the Mac (`brew install --cask tailscale` or the App Store)
+   and on the iPhone (App Store). Sign in with the **same Tailscale account** on both.
+2. Open the Tailscale admin console DNS page: <https://login.tailscale.com/admin/dns>
+   - Confirm **MagicDNS** is **enabled**.
+   - Under **HTTPS Certificates**, click **Enable HTTPS** (required for `*.ts.net` certificates).
+3. On the Mac, proxy tailnet HTTPS to the loopback-only backend and note the URL it prints:
+
+   ```bash
+   tailscale serve --bg http://127.0.0.1:8000
+   tailscale serve status   # shows https://<mac-name>.<tailnet-name>.ts.net
+   ```
+
+   If `tailscale` is not on your `PATH` (GUI app install), use
+   `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg http://127.0.0.1:8000`.
+   Do **not** enable Tailscale Funnel; the server stays private to your tailnet.
+
+Why HTTPS: iOS App Transport Security blocks plain `http://` to `*.ts.net`, and Tailscale's
+`100.x.y.z` addresses (RFC 6598 CGNAT, not RFC 1918) are not reliably treated as local networking,
+so the app's ATS settings stay unchanged and the phone always uses `https://<mac>.<tailnet>.ts.net`.
+
+### 2. Install the run-on-login service (Mac)
+
+```bash
+uv sync && ./scripts/install-launchagent.sh
+```
+
+- Creates `~/.config/fitbit-air/env` (`chmod 600`) with a freshly generated API token, only if it does not
+  exist yet (re-running keeps your token). A placeholder template lives in [`.env.example`](.env.example).
+- Database: `~/.local/share/fitbit-air/fitbit_air.db`. Logs: `~/Library/Logs/fitbit-air/`.
+- Read your token when you need it:
+
+  ```bash
+  grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env
+  ```
+
+To run in the foreground instead (e.g. for debugging): `uv run fitbit-air-serve` (flags: `--env-file`,
+`--host`, `--port`, `--no-jobs`).
+
+### 3. Verify locally
+
+```bash
+curl http://127.0.0.1:8000/health                    # 200 {"status":"ok"} (no token needed)
+curl -i http://127.0.0.1:8000/today                  # 401 Unauthorized
+TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/today    # 200 with metrics + freshness
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/status   # jobs + last synced
+```
+
+`GET /today` without `?date` uses today's date in `America/Chicago`. Other authenticated routes:
+`GET /profile`, `PUT /profile`, `GET /status`.
+
+### 4. Configure the iPhone app
+
+1. Make sure Tailscale is connected on the iPhone.
+2. Open **Fitbit Air** -> **gear** icon.
+3. **Backend URL:** `https://<mac-name>.<tailnet-name>.ts.net` (from `tailscale serve status`).
+4. **API Token:** paste the token from step 2.
+5. **Profile Calibration:** set your real **Max HR**, **Resting HR**, and **Sleep Need (min)**
+   (fields load from the server once URL + token are valid).
+6. Tap **Save & Refresh**. The dashboard shows "Last synced …" and a banner when data is stale
+   (default: older than 4 hours, or a scheduled job was missed while the Mac slept).
+
+### 5. Backups & uninstall
+
+- A `sqlite_backup` job runs daily at 03:30 America/Chicago (and catches up once after sleep/restart),
+  writing `fitbit_air-YYYYMMDD-HHMMSS.db` to `~/.local/share/fitbit-air/backups/` and keeping the newest
+  14 (`FITBIT_AIR_BACKUP_RETENTION`).
+- Uninstall (keeps your env/token, database and backups):
+
+  ```bash
+  ./scripts/uninstall-launchagent.sh
+  tailscale serve reset
+  ```
