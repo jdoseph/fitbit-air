@@ -6,16 +6,17 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi",
+    "httpx",
     "uvicorn",
 ]
 
 [project.scripts]
 fitbit-air-seed = "fitbit_air.seed:main"
+fitbit-air-sync = "fitbit_air.google_health_sync:main"
 
 [dependency-groups]
 dev = [
     "pytest",
-    "httpx",
 ]
 
 [build-system]

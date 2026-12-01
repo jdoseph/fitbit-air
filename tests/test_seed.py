@@ -65,7 +65,7 @@ def test_seed_value_ranges(seeded) -> None:
     assert all(42.0 <= v <= 82.0 for v in hrv) and 56.0 <= sum(hrv) / len(hrv) <= 64.0
 
     workouts = data["workouts"]
-    for _id, day, start, duration, avg_hr, max_hr, sport in workouts:
+    for _id, day, start, duration, avg_hr, max_hr, sport, *_extra in workouts:
         assert start.startswith(day + "T") and len(start) == 19
         assert 25 <= duration <= 90
         assert 110 <= avg_hr <= 172

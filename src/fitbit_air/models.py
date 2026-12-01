@@ -37,6 +37,9 @@ class WorkoutRecord:
     avg_hr_bpm: float
     max_hr_bpm: float
     sport: str | None
+    external_id: str | None = None
+    trimp: float | None = None
+    strain: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,13 +12,14 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from fitbit_air import db, scoring
+from fitbit_air import db, google_auth, scoring
 from fitbit_air.models import AcwrOut, RecoveryOut, SleepOut, StrainOut, TodayResponse
 
 DEFAULT_DB_PATH = "fitbit_air.db"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 app = FastAPI(title="Fitbit Air", version="0.1.0")
+app.include_router(google_auth.router)
 
 
 def get_db_path() -> str:
