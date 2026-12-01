@@ -1,0 +1,71 @@
+name: FitbitAir
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    # Xcode only accepts major language modes here (4.0, 4.2, 5.0, 6.0); "5.0" is the
+    # Swift 5 language mode compiled by the Swift 5.9+/6 toolchain.
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  FitbitAir:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: FitbitAir
+    info:
+      path: FitbitAir/Info.plist
+      properties:
+        CFBundleDisplayName: Fitbit Air
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocalNetworkUsageDescription: >-
+          Fitbit Air connects to your Fitbit Air backend on your local Wi-Fi network to load today's metrics.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_NAME: FitbitAir
+        PRODUCT_BUNDLE_IDENTIFIER: com.jdoseph.fitbitair
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+  FitbitAirTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: FitbitAirTests
+    dependencies:
+      - target: FitbitAir
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jdoseph.fitbitair.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/FitbitAir.app/FitbitAir
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  FitbitAir:
+    build:
+      targets:
+        FitbitAir: all
+        FitbitAirTests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - FitbitAirTests
+    run:
+      config: Debug
+    archive:
+      config: Release
