@@ -28,7 +28,13 @@ import httpx
 from fitbit_air import db, scoring
 from fitbit_air import google_health_db as ghdb
 from fitbit_air import config
-from fitbit_air.google_auth import REAUTH_INSTRUCTIONS, GoogleAuthError, resolve_token_path
+from fitbit_air.google_auth import (
+    NOT_CONFIGURED_CLI_HINT,
+    REAUTH_INSTRUCTIONS,
+    GoogleAuthError,
+    GoogleOAuthNotConfiguredError,
+    resolve_token_path,
+)
 from fitbit_air.google_health_client import (
     DAILY_PAGE_SIZE,
     HEART_RATE_PAGE_SIZE,
@@ -140,6 +146,8 @@ class GoogleHealthSyncResult:
     data_types: dict[str, DataTypeSyncSummary] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     workouts: list[WorkoutImport] = field(default_factory=list)
+    # Per-data-type inclusive fetch window (start_date/end_date above span all of them).
+    windows: dict[str, tuple[date, date]] = field(default_factory=dict)
 
 
 # --- Value / time helpers ---------------------------------------------------------------------
@@ -311,7 +319,18 @@ def parse_steps_rollup(points: Sequence[dict[str, Any]]) -> dict[str, int]:
 
 
 def parse_azm_rollup(points: Sequence[dict[str, Any]]) -> dict[str, tuple[int, int, int, int]]:
-    """``date -> (total, fat_burn, cardio, peak)``; omitted zero-valued zones default to 0."""
+    """``date -> (total, fat_burn, cardio, peak)``; omitted zero-valued zones default to 0.
+
+    The zone sums are already credit-weighted, so ``total = fat_burn + cardio + peak`` with
+    no extra 2x. Per the Google Health API v4 reference
+    (https://developers.google.com/health/reference/rpc/google.devicesandservices.health.v4):
+    ``ActiveZoneMinutes.active_zone_minutes`` "equals to 1 for low intensity (fat burn) zones
+    or 2 for high intensity zones (cardio, peak)", and
+    ``ActiveZoneMinutesRollupValue.sum_in_*_heart_zone`` is the "Active zone minutes in" each
+    zone, i.e. the sum of those weighted values. Example: fat 24 + cardio 18 + peak 6 = 48
+    AZM (9 high-intensity wall-clock minutes already count as 18 + 6); doubling again would
+    wrongly give 72.
+    """
     out: dict[str, tuple[int, int, int, int]] = {}
     for item in points:
         day = _rollup_date(item)
@@ -529,26 +548,48 @@ def _open_connection(db_path: str, dry_run: bool) -> sqlite3.Connection:
     return conn
 
 
-def resolve_sync_window(
-    conn: sqlite3.Connection, start_date: date | None, end_date: date | None
-) -> tuple[date, date]:
+DateWindow = tuple[date, date]
+
+
+def resolve_type_windows(
+    conn: sqlite3.Connection,
+    types: Sequence[str],
+    start_date: date | None,
+    end_date: date | None,
+) -> dict[str, DateWindow]:
+    """Inclusive ``America/Chicago`` fetch window per data type.
+
+    An explicit ``start_date`` applies to every type. Otherwise each type catches up from
+    its **own** ``last_synced_date`` (minus the overlap day), which only advances when that
+    type synced ``ok``; a type that has never succeeded (e.g. 403 until the scope was
+    granted) starts at the 14-day initial lookback. The ``"all"`` row is status-only and is
+    never used as a cursor, so a partial 403 cannot skip that type's history.
+
+    ``exercise`` and ``heart-rate`` share the earlier of their two starts: workouts are
+    built from HR samples, so backfilling either one must re-fetch both.
+    """
     resolved_end = end_date or _today_chicago()
     if start_date is not None:
-        resolved_start = start_date
-    else:
-        state = ghdb.get_sync_state(conn, SYNC_STATE_ALL)
+        if start_date > resolved_end:
+            raise ValueError(
+                f"start date {start_date.isoformat()} is after end date {resolved_end.isoformat()}"
+            )
+        return {t: (start_date, resolved_end) for t in types}
+
+    initial_start = resolved_end - timedelta(days=DEFAULT_INITIAL_LOOKBACK_DAYS - 1)
+    starts: dict[str, date] = {}
+    for data_type in types:
+        state = ghdb.get_sync_state(conn, data_type)
         last = state.get("last_synced_date") if state else None
         if last:
-            resolved_start = min(
-                date.fromisoformat(last) - timedelta(days=DEFAULT_CATCHUP_OVERLAP_DAYS), resolved_end
-            )
+            overlap_start = date.fromisoformat(last) - timedelta(days=DEFAULT_CATCHUP_OVERLAP_DAYS)
+            starts[data_type] = min(overlap_start, resolved_end)
         else:
-            resolved_start = resolved_end - timedelta(days=DEFAULT_INITIAL_LOOKBACK_DAYS - 1)
-    if resolved_start > resolved_end:
-        raise ValueError(
-            f"start date {resolved_start.isoformat()} is after end date {resolved_end.isoformat()}"
-        )
-    return resolved_start, resolved_end
+            starts[data_type] = initial_start
+    if "exercise" in starts and "heart-rate" in starts:
+        coupled = min(starts["exercise"], starts["heart-rate"])
+        starts["exercise"] = starts["heart-rate"] = coupled
+    return {t: (starts[t], resolved_end) for t in types}
 
 
 def _resolve_types(data_types: Sequence[str] | None) -> tuple[str, ...]:
@@ -569,15 +610,16 @@ class _Sync:
         conn: sqlite3.Connection,
         client: GoogleHealthClient,
         result: GoogleHealthSyncResult,
-        types: tuple[str, ...],
+        windows: dict[str, DateWindow],
     ) -> None:
         self.conn = conn
         self.client = client
         self.result = result
-        self.types = types
+        self.types = tuple(windows)
+        self.windows = windows
         self.dry_run = result.dry_run
         self.start, self.end = result.start_date, result.end_date
-        self.utc_start, self.utc_end = local_window_utc(self.start, self.end)
+        self.utc_end = local_window_utc(self.start, self.end)[1]
         self.profile = db.get_user_profile(conn)
         self.rhr_by_date: dict[str, float] = {}
         self.hr_memory: dict[str, int] = {}
@@ -616,9 +658,13 @@ class _Sync:
 
         return self._write(write)
 
+    def _utc_window(self, data_type: str) -> tuple[datetime, datetime]:
+        return local_window_utc(*self.windows[data_type])
+
     def daily_vitals(self, data_type: str, summary: DataTypeSyncSummary) -> None:
+        start, end = self.windows[data_type]
         points = self.client.reconcile(
-            data_type, filter=daily_date_filter(data_type, self.start, self.end), page_size=DAILY_PAGE_SIZE
+            data_type, filter=daily_date_filter(data_type, start, end), page_size=DAILY_PAGE_SIZE
         )
         summary.fetched = len(points)
         c = self.conn
@@ -645,7 +691,7 @@ class _Sync:
 
     def sleep(self, summary: DataTypeSyncSummary) -> None:
         points = self.client.reconcile(
-            "sleep", filter=sleep_filter(self.utc_start, self.utc_end), page_size=SESSION_PAGE_SIZE
+            "sleep", filter=sleep_filter(*self._utc_window("sleep")), page_size=SESSION_PAGE_SIZE
         )
         summary.fetched = len(points)
         sessions = select_primary_sleep(points)
@@ -672,14 +718,14 @@ class _Sync:
         summary.written = self._write(write)
 
     def steps(self, summary: DataTypeSyncSummary) -> None:
-        points = self.client.daily_rollup("steps", self.start, self.end)
+        points = self.client.daily_rollup("steps", *self.windows["steps"])
         summary.fetched = len(points)
         values = parse_steps_rollup(points)
         c = self.conn
         summary.written = self._write_each(values, lambda d, v: ghdb.upsert_daily_steps(c, d, v, commit=False))
 
     def azm(self, summary: DataTypeSyncSummary) -> None:
-        points = self.client.daily_rollup("active-zone-minutes", self.start, self.end)
+        points = self.client.daily_rollup("active-zone-minutes", *self.windows["active-zone-minutes"])
         summary.fetched = len(points)
         values = parse_azm_rollup(points)
 
@@ -694,8 +740,8 @@ class _Sync:
 
     def heart_rate(self, summary: DataTypeSyncSummary, hr_end_utc: datetime) -> None:
         chunks: list[tuple[datetime, datetime]] = []
-        day = self.start
-        while day <= self.end:
+        day, last_day = self.windows["heart-rate"]
+        while day <= last_day:
             chunks.append((local_midnight_utc(day), local_midnight_utc(day + timedelta(days=1))))
             day += timedelta(days=1)
         if hr_end_utc > self.utc_end:  # a workout crosses the window's final midnight
@@ -736,7 +782,9 @@ class _Sync:
             def fetch(summary: DataTypeSyncSummary) -> None:
                 nonlocal sessions
                 points = self.client.reconcile(
-                    "exercise", filter=exercise_filter(self.utc_start, self.utc_end), page_size=SESSION_PAGE_SIZE
+                    "exercise",
+                    filter=exercise_filter(*self._utc_window("exercise")),
+                    page_size=SESSION_PAGE_SIZE,
                 )
                 summary.fetched = len(points)
                 sessions = [s for s in (parse_exercise_session(p) for p in points) if s is not None]
@@ -820,6 +868,7 @@ class _Sync:
                     last_error=None if ok else summary.detail,
                     commit=False,
                 )
+            # Status-only summary row; catch-up never uses its date (see resolve_type_windows).
             ghdb.update_sync_state(
                 self.conn,
                 SYNC_STATE_ALL,
@@ -864,11 +913,15 @@ def run_google_health_sync(
     http = http_client or httpx.Client(timeout=30.0)
     try:
         with closing(_open_connection(resolved_db, dry_run)) as conn:
-            start, end = resolve_sync_window(conn, start_date, end_date)
-            result = GoogleHealthSyncResult(db_path=resolved_db, start_date=start, end_date=end, dry_run=dry_run)
+            windows = resolve_type_windows(conn, types, start_date, end_date)
+            start = min(w[0] for w in windows.values())
+            end = max(w[1] for w in windows.values())
+            result = GoogleHealthSyncResult(
+                db_path=resolved_db, start_date=start, end_date=end, dry_run=dry_run, windows=dict(windows)
+            )
             client = GoogleHealthClient(http, token_path=token_path, sleep_fn=sleep_fn)
             client.authenticate()
-            sync = _Sync(conn, client, result, types)
+            sync = _Sync(conn, client, result, windows)
             try:
                 sync.run()
             except Exception as exc:
@@ -972,6 +1025,11 @@ def main(
             http_client=http_client,
             sleep_fn=sleep_fn,
         )
+    except GoogleOAuthNotConfiguredError as exc:
+        # Re-authorizing cannot fix this: /auth/google/start needs the same client env vars.
+        print(f"fitbit-air-sync: Google OAuth client is not configured: {exc}", file=sys.stderr)
+        print(f"fitbit-air-sync: {NOT_CONFIGURED_CLI_HINT}", file=sys.stderr)
+        return 3
     except GoogleAuthError as exc:
         print(f"fitbit-air-sync: Google authorization required: {exc}", file=sys.stderr)
         print(

@@ -81,13 +81,39 @@ def _write_valid_tokens(
     )
 
 
+def _hr_point(name: str, physical_time: str, bpm: int) -> dict[str, Any]:
+    return {
+        "dataPointName": f"users/me/dataTypes/heart-rate/dataPoints/{name}",
+        "heartRate": {"sampleTime": {"physicalTime": physical_time, "utcOffset": "-21600s"}, "beatsPerMinute": str(bpm)},
+    }
+
+
+# 2026-03-06 ride is 22:00:00Z..22:40:00Z. Samples outside the ride (21:50Z, 22:50Z) are higher
+# than any inside it, so a correct max_hr_bpm must be 162 (from 22:25Z), not 175 or avg 145.
+RIDE_HR_0306 = {
+    "dataPoints": [
+        _hr_point("ride-pre", "2026-03-06T21:50:00Z", 170),
+        _hr_point("ride-1", "2026-03-06T22:05:00Z", 138),
+        _hr_point("ride-2", "2026-03-06T22:15:00Z", 151),
+        _hr_point("ride-3", "2026-03-06T22:25:00Z", 162),
+        _hr_point("ride-4", "2026-03-06T22:35:00Z", 149),
+        _hr_point("ride-post", "2026-03-06T22:50:00Z", 175),
+    ]
+}
+
+
 def _build_fixture_transport(
     fixtures: dict[str, Any] | None = None,
     *,
     overrides: dict[str, Any] | None = None,
     token_handler=None,
+    extra_hr: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[httpx.MockTransport, list[httpx.Request]]:
-    """Serve committed Google Health v4 fixtures offline while recording every request."""
+    """Serve committed Google Health v4 fixtures offline while recording every request.
+
+    ``extra_hr`` maps a chunk's start instant (e.g. ``"2026-03-06T06:00:00Z"``) to an extra
+    heart-rate payload served for that one-day chunk.
+    """
     fx = copy.deepcopy(fixtures if fixtures is not None else _load_fixtures())
     ov = overrides or {}
     captured: list[httpx.Request] = []
@@ -121,6 +147,9 @@ def _build_fixture_transport(
                 if page_token == "hr-page-2":
                     return httpx.Response(200, json=fx["heart-rate-p2"])
                 return httpx.Response(200, json=fx["heart-rate-p1"])
+            for chunk_start, payload in (extra_hr or {}).items():
+                if f'physical_time >= "{chunk_start}"' in filt:
+                    return httpx.Response(200, json=payload)
             return httpx.Response(200, json={"dataPoints": []})
 
         return httpx.Response(200, json=fx[data_type])
@@ -193,7 +222,7 @@ def test_additive_migration_preserves_slice_1_data_and_is_idempotent(tmp_path: P
 
 def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, token_path: Path) -> None:
     db_path = tmp_path / "sync.db"
-    transport, captured = _build_fixture_transport()
+    transport, captured = _build_fixture_transport(extra_hr={"2026-03-06T06:00:00Z": RIDE_HR_0306})
     with httpx.Client(transport=transport) as http:
         result = ghsync.run_google_health_sync(
             db_path,
@@ -283,7 +312,7 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
         "daily_spo2": 7,  # intentional gap on 2026-03-05
         "daily_skin_temp": 8,
         "daily_activity": 8,
-        "hr_samples": 12,
+        "hr_samples": 18,  # 12 on 2026-03-08 + 6 around the 2026-03-06 ride
         "workouts": 3,
         "google_health_sync_state": 11,  # 10 types + "all"
     }
@@ -320,6 +349,9 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
         )
 
         # Daily activity: steps + AZM (including omitted zero zones defaulting to 0).
+        # AZM fields are already credit-weighted by Google (1/min fat burn, 2/min cardio & peak;
+        # see parse_azm_rollup), so the total is the plain sum 24 + 18 + 6 = 48 -- NOT
+        # 24 + 2*18 + 2*6 = 72, which would double-count the high-intensity zones.
         act_01 = dict(conn.execute("SELECT * FROM daily_activity WHERE date = '2026-03-01'").fetchone())
         assert act_01 == {
             "date": "2026-03-01",
@@ -345,18 +377,22 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
             0,
         )
 
-        # HR samples: all 12 attributed to 2026-03-08 America/Chicago (even UTC 2026-03-09T00:05..04:30Z).
-        hr_dates = {r[0] for r in conn.execute("SELECT DISTINCT date FROM hr_samples").fetchall()}
-        assert hr_dates == {"2026-03-08"}
+        # HR samples: the 12 fixture samples are attributed to 2026-03-08 America/Chicago (even
+        # UTC 2026-03-09T00:05..04:30Z); the 6 ride samples to 2026-03-06.
+        hr_by_date = dict(conn.execute("SELECT date, COUNT(*) FROM hr_samples GROUP BY date").fetchall())
+        assert hr_by_date == {"2026-03-06": 6, "2026-03-08": 12}
 
-        # Workouts & exact per-activity Banister TRIMP / Strain.
+        # Workouts & exact per-activity Banister TRIMP / Strain (hand-checked literals).
         w_06 = db.get_workouts(conn, "2026-03-06")
         assert len(w_06) == 1
-        expected_ride = scoring.score_strain([scoring.WorkoutLoadInput(40.0, 145.0)], rhr_bpm=59.0, max_hr_bpm=190.0)
         assert w_06[0].external_id == "users/me/dataTypes/exercise/dataPoints/ex-2026-03-06-ride"
         assert w_06[0].sport == "cycling"
-        assert (w_06[0].duration_min, w_06[0].avg_hr_bpm, w_06[0].max_hr_bpm) == (40.0, 145.0, 145.0)
-        assert (w_06[0].trimp, w_06[0].strain) == (expected_ride.total_trimp, expected_ride.value)
+        # avg = Google's summary 145; max = highest in-ride sample 162 (22:25Z); the 170/175
+        # samples just outside 22:00..22:40Z are excluded.
+        assert (w_06[0].duration_min, w_06[0].avg_hr_bpm, w_06[0].max_hr_bpm) == (40.0, 145.0, 162.0)
+        # rhr 59, max 190: ratio = 86/131 = 0.656489; TRIMP = 40 * 0.656489 * 0.64 * e^(1.92*0.656489)
+        # = 59.28; strain = 6 * ln(1 + 59.28/15) = 9.598 -> 9.6.
+        assert (w_06[0].trimp, w_06[0].strain) == (59.28, 9.6)
 
         w_08 = db.get_workouts(conn, "2026-03-08")
         assert len(w_08) == 2
@@ -710,6 +746,33 @@ def test_partial_403_syncs_remaining_types_and_all_403_raises_auth_error(
         assert ghdb.get_sync_state(conn, "all")["last_status"] == "partial"
         assert db.get_rhr(conn, "2026-03-08") == 55.0
 
+    # A later default catch-up (sleep re-granted) must backfill sleep from its own cursor,
+    # not from "all".last_synced_date - 1d (2026-03-07), which would skip 03-01..03-06.
+    transport_ok, captured_ok = _build_fixture_transport()
+    with httpx.Client(transport=transport_ok) as http:
+        catchup = ghsync.run_google_health_sync(
+            db_path,
+            end_date=date(2026, 3, 10),
+            data_types=("sleep", "daily-resting-heart-rate"),
+            token_path=token_path,
+            http_client=http,
+        )
+    assert catchup.status == "ok"
+    # Sleep never succeeded -> 14-day initial lookback (02-25..03-10), covering 03-01..03-08.
+    assert catchup.windows == {
+        "sleep": (date(2026, 2, 25), date(2026, 3, 10)),
+        "daily-resting-heart-rate": (date(2026, 3, 7), date(2026, 3, 10)),
+    }
+    sleep_reqs = [r for r in captured_ok if "/dataTypes/sleep/" in str(r.url)]
+    assert len(sleep_reqs) == 1
+    sleep_filter = parse_qs(urlparse(str(sleep_reqs[0].url)).query)["filter"][0]
+    assert 'sleep.interval.end_time >= "2026-02-25T06:00:00Z"' in sleep_filter
+    with closing(db.get_connection(db_path)) as conn:
+        assert db.get_sleep(conn, "2026-03-08") == db.SleepRecord("2026-03-08", 460, 420, None)
+        assert db.get_sleep(conn, "2026-03-07") is not None
+        assert ghdb.get_sync_state(conn, "sleep")["last_synced_date"] == "2026-03-10"
+        assert ghdb.get_sync_state(conn, "sleep")["last_status"] == "ok"
+
     # If every requested data type returns 403, raise GoogleAuthError.
     all_forbidden, _ = _build_fixture_transport(
         overrides={dt: forbidden for dt in ("sleep", "daily-resting-heart-rate")}
@@ -888,13 +951,14 @@ def test_today_endpoint_transitions_from_empty_to_hand_verified_scores(
 ) -> None:
     db_path = tmp_path / "e2e.db"
     monkeypatch.setenv("FITBIT_AIR_DB", str(db_path))
-    api_client = TestClient(app)
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", "test-token-slice-04")
+    api_client = TestClient(app, headers={"Authorization": "Bearer test-token-slice-04"})
 
     # Before sync: empty DB -> sleep/recovery missing, strain 0.0, top-level schema intact.
     before = api_client.get("/today", params={"date": "2026-03-08"})
     assert before.status_code == 200
     before_body = before.json()
-    assert set(before_body.keys()) == {"date", "recovery", "strain", "sleep", "acwr"}
+    assert set(before_body.keys()) == {"date", "recovery", "strain", "sleep", "acwr", "freshness"}
     assert before_body["sleep"]["status"] == "missing_data"
     assert before_body["recovery"]["status"] == "missing_data"
     assert before_body["strain"] == {"value": 0.0, "total_trimp": 0.0, "status": "ok", "detail": None}
@@ -939,9 +1003,108 @@ def test_today_endpoint_transitions_from_empty_to_hand_verified_scores(
     after = api_client.get("/today", params={"date": "2026-03-08"})
     assert after.status_code == 200
     after_body = after.json()
-    assert set(after_body.keys()) == {"date", "recovery", "strain", "sleep", "acwr"}
+    assert set(after_body.keys()) == {"date", "recovery", "strain", "sleep", "acwr", "freshness"}
     assert after_body["date"] == "2026-03-08"
     assert after_body["sleep"] == {"value": 89, "status": "ok", "detail": None}
     assert after_body["strain"] == {"value": 13.3, "total_trimp": 123.6, "status": "ok", "detail": None}
     assert after_body["recovery"] == {"value": 82, "zone": "green", "status": "ok", "detail": None}
     assert after_body["acwr"]["status"] == "insufficient_baseline"
+
+
+def test_partial_403_keeps_previous_per_type_cursor_for_backfill(tmp_path: Path, token_path: Path) -> None:
+    """A type that once synced keeps its old cursor through a 403 and resumes from it."""
+    db_path = tmp_path / "cursor.db"
+    types = ("sleep", "daily-resting-heart-rate")
+    forbidden = httpx.Response(403, json={"error": {"status": "PERMISSION_DENIED"}})
+    ok_transport, _ = _build_fixture_transport()
+    denied_transport, _ = _build_fixture_transport(overrides={"sleep": forbidden})
+    with httpx.Client(transport=ok_transport) as ok_http, httpx.Client(transport=denied_transport) as denied_http:
+        ghsync.run_google_health_sync(
+            db_path, end_date=date(2026, 2, 20), data_types=types, token_path=token_path, http_client=ok_http
+        )
+        partial = ghsync.run_google_health_sync(
+            db_path, end_date=date(2026, 3, 8), data_types=types, token_path=token_path, http_client=denied_http
+        )
+        assert partial.status == "partial"
+        with closing(db.get_connection(db_path)) as conn:
+            assert ghdb.get_sync_state(conn, "sleep")["last_synced_date"] == "2026-02-20"
+            assert ghdb.get_sync_state(conn, "all")["last_synced_date"] == "2026-03-08"
+            windows = ghsync.resolve_type_windows(conn, types, None, date(2026, 3, 10))
+        assert windows == {
+            "sleep": (date(2026, 2, 19), date(2026, 3, 10)),
+            "daily-resting-heart-rate": (date(2026, 3, 7), date(2026, 3, 10)),
+        }
+        resumed = ghsync.run_google_health_sync(
+            db_path, end_date=date(2026, 3, 10), data_types=types, token_path=token_path, http_client=ok_http
+        )
+    assert resumed.windows["sleep"] == (date(2026, 2, 19), date(2026, 3, 10))
+    assert (resumed.start_date, resumed.end_date) == (date(2026, 2, 19), date(2026, 3, 10))
+
+
+def test_exercise_and_heart_rate_windows_share_the_earlier_cursor(tmp_path: Path) -> None:
+    """Workouts need HR samples: if heart-rate was 403, exercise re-fetches its window too."""
+    with closing(db.get_connection(tmp_path / "coupled.db")) as conn:
+        ghdb.update_sync_state(conn, "exercise", last_status="ok", last_synced_date="2026-03-08")
+        ghdb.update_sync_state(conn, "heart-rate", last_status="ok", last_synced_date="2026-03-01")
+        ghdb.update_sync_state(conn, "heart-rate", last_status="forbidden", last_error="403")
+        ghdb.update_sync_state(conn, "steps", last_status="ok", last_synced_date="2026-03-08")
+        windows = ghsync.resolve_type_windows(
+            conn, ("steps", "exercise", "heart-rate"), None, date(2026, 3, 10)
+        )
+        explicit = ghsync.resolve_type_windows(conn, ("steps", "sleep"), date(2026, 3, 1), date(2026, 3, 2))
+    assert windows == {
+        "steps": (date(2026, 3, 7), date(2026, 3, 10)),
+        "exercise": (date(2026, 2, 28), date(2026, 3, 10)),
+        "heart-rate": (date(2026, 2, 28), date(2026, 3, 10)),
+    }
+    assert explicit == {t: (date(2026, 3, 1), date(2026, 3, 2)) for t in ("steps", "sleep")}
+
+
+def test_parse_azm_rollup_sums_already_weighted_zone_credits() -> None:
+    """Google's zone sums are already 1x (fat burn) / 2x (cardio, peak) credits: no re-doubling."""
+    points = [
+        {
+            "civilStartTime": {"year": 2026, "month": 3, "day": 1},
+            "activeZoneMinutes": {
+                "sumInFatBurnHeartZone": "24",
+                "sumInCardioHeartZone": "18",
+                "sumInPeakHeartZone": "6",
+            },
+        }
+    ]
+    assert ghsync.parse_azm_rollup(points) == {"2026-03-01": (48, 24, 18, 6)}
+    assert ghsync.parse_azm_rollup(points)["2026-03-01"][0] != 24 + 2 * 18 + 2 * 6
+
+
+def test_cli_exits_3_with_env_file_hint_when_oauth_client_env_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_SECRET", raising=False)
+    empty_env = tmp_path / "env"
+    empty_env.write_text("", encoding="utf-8")
+    expired = _write_valid_tokens(tmp_path / "expired.json", expires_delta=timedelta(minutes=-5))
+    transport = httpx.MockTransport(lambda req: pytest.fail(f"no HTTP expected, got {req.url}"))
+    with httpx.Client(transport=transport) as http:
+        rc = ghsync.main(
+            [
+                "--db",
+                str(tmp_path / "cli_unconfigured.db"),
+                "--from",
+                "2026-03-08",
+                "--to",
+                "2026-03-08",
+                "--token-path",
+                str(expired),
+                "--env-file",
+                str(empty_env),
+            ],
+            http_client=http,
+        )
+    err = capsys.readouterr().err
+    assert rc == 3
+    assert "GOOGLE_OAUTH_CLIENT_ID" in err and "GOOGLE_OAUTH_CLIENT_SECRET" in err
+    assert "~/.config/fitbit-air/env" in err
+    assert "restart" in err
+    assert "Open /auth/google/start to re-authorize" not in err
+    assert "Google authorization required" not in err

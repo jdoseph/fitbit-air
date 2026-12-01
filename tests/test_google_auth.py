@@ -17,26 +17,31 @@ from fitbit_air.api import app
 
 CLIENT_ID = "test-client-id.apps.googleusercontent.com"
 CLIENT_SECRET = "test-client-secret-shhh"
+API_TOKEN = "test-api-token-slice-04"
 
 
 @pytest.fixture(autouse=True)
 def _clean_oauth_env_and_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Isolate OAuth env vars, token path, pending CSRF states, and FastAPI overrides."""
+    """Isolate OAuth env vars, API token, token path, and FastAPI overrides."""
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", API_TOKEN)
     monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", CLIENT_ID)
     monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", CLIENT_SECRET)
     monkeypatch.delenv("GOOGLE_OAUTH_REDIRECT_URI", raising=False)
     monkeypatch.delenv("FITBIT_AIR_GOOGLE_SCOPES", raising=False)
     monkeypatch.setenv("FITBIT_AIR_GOOGLE_TOKEN_PATH", str(tmp_path / "oauth" / "google_tokens.json"))
-    with google_auth._states_lock:
-        google_auth._pending_states.clear()
     yield
     app.dependency_overrides.pop(google_auth.get_oauth_http_client, None)
-    with google_auth._states_lock:
-        google_auth._pending_states.clear()
 
 
 @pytest.fixture
 def client() -> TestClient:
+    """Same pattern as tests/test_api.py: every request carries the Slice 3 API token."""
+    return TestClient(app, headers={"Authorization": f"Bearer {API_TOKEN}"})
+
+
+@pytest.fixture
+def browser() -> TestClient:
+    """A browser: no Authorization header, keeps cookies between requests."""
     return TestClient(app)
 
 
@@ -129,15 +134,166 @@ def test_auth_start_503_when_client_env_missing(
     assert "GOOGLE_OAUTH_CLIENT_SECRET" in resp.json()["detail"]
 
 
-def test_pending_states_capped_at_max_and_prunes_expired(client: TestClient) -> None:
-    with google_auth._states_lock:
-        google_auth._pending_states["stale-state"] = datetime.now(UTC) - timedelta(seconds=1)
-    states = [_start_and_get_state(client)[0] for _ in range(google_auth.MAX_PENDING_STATES + 4)]
-    with google_auth._states_lock:
-        assert "stale-state" not in google_auth._pending_states
-        assert len(google_auth._pending_states) == google_auth.MAX_PENDING_STATES
-        assert states[0] not in google_auth._pending_states
-        assert states[-1] in google_auth._pending_states
+def test_auth_start_sets_signed_httponly_lax_state_cookie_bound_to_state(client: TestClient) -> None:
+    resp = client.get("/auth/google/start", follow_redirects=False)
+    assert resp.status_code == 302
+    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
+    set_cookie = resp.headers["set-cookie"]
+    assert set_cookie.startswith(f"{google_auth.STATE_COOKIE_NAME}=")
+    lowered = set_cookie.lower()
+    assert "httponly" in lowered
+    assert "samesite=lax" in lowered
+    assert "path=/auth/google" in lowered
+    assert "secure" not in lowered  # plain-http loopback; Secure is set only for https requests
+    cookie_value = client.cookies.get(google_auth.STATE_COOKIE_NAME)
+    assert cookie_value.split(".")[0] == state
+    assert google_auth.verify_state_cookie(cookie_value, state)
+    # The API token is never placed in the Google redirect URL or the cookie.
+    assert API_TOKEN not in resp.headers["location"]
+    assert API_TOKEN not in cookie_value
+
+    https = TestClient(app, base_url="https://testserver", headers={"Authorization": f"Bearer {API_TOKEN}"})
+    secure_resp = https.get("/auth/google/start", follow_redirects=False)
+    assert "secure" in secure_resp.headers["set-cookie"].lower()
+
+
+def test_auth_start_requires_api_token(browser: TestClient) -> None:
+    # No credentials on GET: a local token form, never a redirect, cookie, or state.
+    form = browser.get("/auth/google/start", follow_redirects=False)
+    assert form.status_code == 200
+    assert form.headers["content-type"].startswith("text/html")
+    assert 'name="api_token"' in form.text
+    assert 'method="post"' in form.text
+    assert "set-cookie" not in form.headers
+    assert "accounts.google.com" not in form.text
+
+    wrong_bearer = browser.get(
+        "/auth/google/start", headers={"Authorization": "Bearer wrong"}, follow_redirects=False
+    )
+    assert wrong_bearer.status_code == 401
+
+    for kwargs in (
+        {},
+        {"data": {"api_token": "wrong"}},
+        {"data": {"api_token": ""}},
+        {"json": {"api_token": "wrong"}},
+        {"json": {"api_token": API_TOKEN}},  # only a form field or Bearer header is accepted
+        {"headers": {"Authorization": "Bearer wrong"}},
+    ):
+        resp = browser.post("/auth/google/start", follow_redirects=False, **kwargs)
+        assert resp.status_code == 401, kwargs
+        assert "set-cookie" not in resp.headers
+        assert "location" not in resp.headers
+    assert browser.cookies.get(google_auth.STATE_COOKIE_NAME) is None
+
+
+def test_auth_start_fails_closed_when_api_token_unset(
+    browser: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", "")
+    resp = browser.post("/auth/google/start", data={"api_token": ""}, follow_redirects=False)
+    assert resp.status_code == 401
+    resp = browser.get("/auth/google/start", headers={"Authorization": "Bearer "}, follow_redirects=False)
+    assert resp.status_code == 401
+
+
+def test_only_exact_google_auth_paths_bypass_bearer_middleware(browser: TestClient) -> None:
+    for method, path in (
+        ("GET", "/auth/google/other"),
+        ("GET", "/auth/google"),
+        ("POST", "/auth/google/callback"),
+        ("PUT", "/auth/google/start"),
+        ("GET", "/auth/google/callbackx"),
+        ("GET", "/AUTH/google/callback"),
+    ):
+        assert browser.request(method, path).status_code == 401, (method, path)
+
+
+def test_browser_form_post_then_callback_writes_tokens(browser: TestClient, tmp_path: Path) -> None:
+    _override_oauth_client(
+        lambda req: httpx.Response(
+            200,
+            json={
+                "access_token": "ya29.browser",
+                "refresh_token": "1//browser",
+                "expires_in": 3600,
+                "scope": " ".join(google_auth.DEFAULT_SCOPES),
+            },
+        )
+    )
+    resp = browser.post("/auth/google/start", data={"api_token": API_TOKEN}, follow_redirects=False)
+    assert resp.status_code == 302
+    location = resp.headers["location"]
+    assert location.startswith(google_auth.AUTHORIZATION_URL)
+    assert API_TOKEN not in location
+    state = parse_qs(urlparse(location).query)["state"][0]
+
+    cb = browser.get("/auth/google/callback", params={"code": "c-browser", "state": state})
+    assert cb.status_code == 200
+    saved = json.loads((tmp_path / "oauth" / "google_tokens.json").read_text(encoding="utf-8"))
+    assert saved["refresh_token"] == "1//browser"
+    # The cookie is cleared after use.
+    assert browser.cookies.get(google_auth.STATE_COOKIE_NAME) is None
+
+
+def test_callback_without_matching_cookie_is_rejected_and_keeps_existing_tokens(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Account-swap / login-CSRF: a valid-looking code+state without the starter's cookie."""
+    token_path = tmp_path / "oauth" / "google_tokens.json"
+    google_auth.save_tokens(token_path, {"access_token": "ya29.owner", "refresh_token": "1//owner"})
+    before = token_path.read_bytes()
+    _override_oauth_client(lambda req: pytest.fail("token endpoint must not be called"))
+
+    # A genuine state minted for the owner's browser...
+    state, _ = _start_and_get_state(client)
+    owner_cookie = client.cookies.get(google_auth.STATE_COOKIE_NAME)
+
+    # ...replayed from a different browser with no cookie.
+    stranger = TestClient(app)
+    resp = stranger.get("/auth/google/callback", params={"code": "attacker-code", "state": state})
+    assert resp.status_code == 400
+    assert resp.json()["status"] == "error"
+
+    # A cookie for a different state (e.g. the attacker's own flow).
+    other_state, _ = _start_and_get_state(client)
+    assert other_state != state
+    stranger.cookies.set(google_auth.STATE_COOKIE_NAME, client.cookies.get(google_auth.STATE_COOKIE_NAME))
+    resp = stranger.get("/auth/google/callback", params={"code": "attacker-code", "state": state})
+    assert resp.status_code == 400
+
+    # A forged cookie with the right state but a bad signature.
+    s, exp, _sig = owner_cookie.split(".")
+    stranger.cookies.set(google_auth.STATE_COOKIE_NAME, f"{s}.{exp}.{'0' * 64}")
+    resp = stranger.get("/auth/google/callback", params={"code": "attacker-code", "state": state})
+    assert resp.status_code == 400
+
+    # A cookie whose expiry was edited (signature no longer matches).
+    stranger.cookies.set(google_auth.STATE_COOKIE_NAME, f"{s}.{int(exp) + 3600}.{_sig}")
+    resp = stranger.get("/auth/google/callback", params={"code": "attacker-code", "state": state})
+    assert resp.status_code == 400
+
+    assert token_path.read_bytes() == before
+
+
+def test_state_cookie_expires_and_signing_key_rotates_with_api_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _override_oauth_client(lambda req: pytest.fail("token endpoint must not be called"))
+    state, _ = _start_and_get_state(client)
+    cookie = client.cookies.get(google_auth.STATE_COOKIE_NAME)
+    assert google_auth.verify_state_cookie(cookie, state)
+
+    later = datetime.now(UTC) + google_auth.STATE_TTL + timedelta(seconds=5)
+    monkeypatch.setattr(google_auth, "_utcnow", lambda: later)
+    assert not google_auth.verify_state_cookie(cookie, state)
+    resp = client.get("/auth/google/callback", params={"code": "abc", "state": state})
+    assert resp.status_code == 400
+
+    monkeypatch.setattr(google_auth, "_utcnow", lambda: datetime.now(UTC))
+    assert google_auth.verify_state_cookie(cookie, state)
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", "rotated-token")
+    assert not google_auth.verify_state_cookie(cookie, state)
 
 
 # --- GET /auth/google/callback -----------------------------------------------------------
@@ -224,11 +380,6 @@ def test_auth_callback_rejects_invalid_expired_state_missing_code_and_access_den
 
     bad_state = client.get("/auth/google/callback", params={"code": "abc", "state": "bogus"})
     assert bad_state.status_code == 400
-
-    with google_auth._states_lock:
-        google_auth._pending_states["expired-state"] = datetime.now(UTC) - timedelta(seconds=5)
-    expired = client.get("/auth/google/callback", params={"code": "abc", "state": "expired-state"})
-    assert expired.status_code == 400
 
     valid_state, _ = _start_and_get_state(client)
     no_code = client.get("/auth/google/callback", params={"state": valid_state})
@@ -436,3 +587,17 @@ def test_ensure_valid_access_token_500_raises_server_error_not_auth_error(tmp_pa
     with httpx.Client(transport=transport) as http:
         with pytest.raises(google_auth.GoogleOAuthServerError):
             google_auth.ensure_valid_access_token(token_path=token_path, http_client=http)
+
+
+def test_save_tokens_tightens_preexisting_loose_directory(tmp_path: Path) -> None:
+    token_dir = tmp_path / "loose"
+    token_dir.mkdir()
+    token_dir.chmod(0o755)
+    path = google_auth.save_tokens(token_dir / "google_tokens.json", {"refresh_token": "1//r"})
+    assert stat.S_IMODE(token_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    # Re-saving keeps both modes.
+    token_dir.chmod(0o755)
+    google_auth.save_tokens(path, {"refresh_token": "1//r2"})
+    assert stat.S_IMODE(token_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

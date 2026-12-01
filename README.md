@@ -241,11 +241,19 @@ Tokens are saved outside the repo (`~/.config/fitbit-air/google_tokens.json`) wi
 ### 3. First authorization
 
 Use the Slice 3 server on your Mac (`fitbit-air-serve` / the login service), not a one-off `uvicorn` with a
-different database path. Then open the Google start URL in a browser **on the Mac**
-(`http://127.0.0.1:8000/auth/google/start`). Starting the sign-in requires your API token (the same
-`FITBIT_AIR_API_TOKEN` from `~/.config/fitbit-air/env`); the callback stays on loopback so Google can
-redirect your browser. Click **Continue** through Google's "Google hasn't verified this app" Testing-mode
-warning and approve the 3 read-only permissions.
+different database path. Then, in a browser **on the Mac** (Safari is fine):
+
+1. Open `http://127.0.0.1:8000/auth/google/start`. You'll see a small local form.
+2. Paste your API token (the `FITBIT_AIR_API_TOKEN` value from `~/.config/fitbit-air/env`) and click
+   **Continue to Google**. The token is only checked by your server; it is never put in the Google URL.
+3. Click **Continue** through Google's "Google hasn't verified this app" Testing-mode warning and approve
+   the 3 read-only permissions. Google sends the browser back to `http://127.0.0.1:8000/auth/google/callback`.
+
+Finish the sign-in in the **same browser** within 10 minutes. The start step sets a short-lived, signed,
+HttpOnly cookie that the callback checks. This stops anyone else on your network or tailnet from connecting
+their own Google account. The callback doesn't need the API token, so Google's redirect works. The success
+page shows only a status message (no tokens). The sign-in happens on the Mac, so you don't need a Tailscale
+redirect URI.
 
 Restart the login service after editing the env file so it picks up the new Google client values
 (`launchctl kickstart -k gui/$(id -u)/com.jdoseph.fitbitair.server`, or stop and start `fitbit-air-serve`).
@@ -256,7 +264,8 @@ The sync command uses the same database as the server (`$FITBIT_AIR_DB` from the
 `~/.local/share/fitbit-air/fitbit_air.db`):
 
 ```bash
-# Default sync (14-day initial lookback, then automatic catch-up from last synced day - 1 day):
+# Default sync (14-day initial lookback, then each data type catches up from its own last
+# successful day - 1 day, so a type that was denied (HTTP 403) is backfilled once you grant it):
 uv run fitbit-air-sync
 
 # Sync a specific inclusive America/Chicago date range:
@@ -273,5 +282,7 @@ You can also run `uv run python -m fitbit_air.google_health_sync` with the same 
 Because the Google Cloud OAuth app stays in **Testing** mode, Google expires refresh tokens after **7 days**.
 When `fitbit-air-sync` exits with code `3` reporting an expired token (`invalid_grant`), re-open
 `http://127.0.0.1:8000/auth/google/start` in a browser on your Mac (convenient to do alongside the weekly iOS sideload).
+If it exits with code `3` because `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` are not set,
+re-authorizing won't help. Add both to `~/.config/fitbit-air/env` and restart the service first.
 
 

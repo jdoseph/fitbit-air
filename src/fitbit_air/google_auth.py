@@ -7,20 +7,24 @@ Testing-mode expiry errors, and the FastAPI ``/auth/google/*`` router.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import html
 import json
 import os
 import secrets
 import tempfile
-import threading
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 import httpx
-from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from fitbit_air.auth import is_valid_api_token, is_valid_bearer_token
 
 AUTHORIZATION_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -34,13 +38,16 @@ DEFAULT_SCOPES: tuple[str, ...] = (
 )
 
 STATE_TTL = timedelta(minutes=10)
-MAX_PENDING_STATES = 16
+STATE_COOKIE_NAME = "fitbit_air_google_oauth_state"
+STATE_COOKIE_PATH = "/auth/google"
+_STATE_KEY_CONTEXT = b"fitbit-air/google-oauth-state/v1"
+MAX_START_FORM_BYTES = 4096
 ACCESS_TOKEN_EXPIRY_MARGIN = timedelta(seconds=60)
 DEFAULT_EXPIRES_IN_S = 3600
 
 REAUTH_INSTRUCTIONS = (
-    "Re-authorize by starting the API (uv run uvicorn fitbit_air.api:app) and opening "
-    "http://127.0.0.1:8000/auth/google/start in a browser."
+    "Re-authorize on the Mac: with the server running (fitbit-air-serve), open "
+    "http://127.0.0.1:8000/auth/google/start in a browser and paste your FITBIT_AIR_API_TOKEN."
 )
 TESTING_MODE_EXPIRY_NOTE = (
     "Google OAuth apps in GCP Testing mode issue refresh tokens that expire after 7 days."
@@ -51,6 +58,11 @@ CONNECTED_MESSAGE = (
 )
 NOT_CONFIGURED_DETAIL = (
     "Google OAuth is not configured: set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET."
+)
+NOT_CONFIGURED_CLI_HINT = (
+    "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in ~/.config/fitbit-air/env "
+    "(or the file named by FITBIT_AIR_ENV_FILE / --env-file), then restart the fitbit-air service. "
+    "Re-authorizing at /auth/google/start will not help until both are set."
 )
 
 
@@ -67,6 +79,10 @@ class GoogleAuthRequiredError(GoogleAuthError):
 
 class GoogleTokenExpiredError(GoogleAuthError):
     """Refresh token expired/revoked (``invalid_grant``) or API kept returning 401."""
+
+
+class GoogleOAuthNotConfiguredError(GoogleAuthError):
+    """``GOOGLE_OAUTH_CLIENT_ID`` / ``GOOGLE_OAUTH_CLIENT_SECRET`` are missing from the environment."""
 
 
 class GoogleOAuthServerError(RuntimeError):
@@ -146,9 +162,9 @@ def save_tokens(token_path: Path | str | None, data: Mapping[str, Any]) -> Path:
     """Atomically write tokens: temp file in same dir -> chmod 0o600 -> os.replace."""
     path = resolve_token_path(token_path)
     parent = path.parent
-    if not parent.exists():
-        parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(parent, 0o700)
+    parent.mkdir(parents=True, exist_ok=True)
+    # Tighten even a pre-existing directory (e.g. created 0o755 by another tool).
+    os.chmod(parent, 0o700)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -201,7 +217,7 @@ def _google_error(response: httpx.Response) -> tuple[str | None, str | None]:
 def _require_client_credentials() -> tuple[str, str]:
     client_id, client_secret = get_client_id(), get_client_secret()
     if not client_id or not client_secret:
-        raise GoogleAuthError(NOT_CONFIGURED_DETAIL)
+        raise GoogleOAuthNotConfiguredError(NOT_CONFIGURED_DETAIL)
     return client_id, client_secret
 
 
@@ -277,35 +293,77 @@ def ensure_valid_access_token(
         return str(refresh_access_token(tokens, token_path=token_path, http_client=client)["access_token"])
 
 
-# --- CSRF state ----------------------------------------------------------------------------
-
-_pending_states: dict[str, datetime] = {}
-_states_lock = threading.Lock()
-
-
-def _prune_states(now: datetime) -> None:
-    for key in [k for k, exp in _pending_states.items() if exp <= now]:
-        del _pending_states[key]
-    while len(_pending_states) >= MAX_PENDING_STATES:
-        oldest = min(_pending_states, key=_pending_states.__getitem__)
-        del _pending_states[oldest]
+# --- CSRF state (signed, browser-bound cookie) --------------------------------------------
+#
+# ``state`` is bound to the browser that ran an *authenticated* ``/start`` via an HttpOnly
+# cookie ``<state>.<expiry_epoch>.<hmac>``. The HMAC key is derived from
+# ``FITBIT_AIR_API_TOKEN``, so no server-side state is kept (works across uvicorn workers
+# and restarts) and only someone holding the API token can mint a valid cookie.
 
 
-def _new_state() -> str:
+def _state_signing_key() -> bytes | None:
+    api_token = os.environ.get("FITBIT_AIR_API_TOKEN", "").strip()
+    if not api_token:
+        return None
+    return hmac.new(api_token.encode("utf-8"), _STATE_KEY_CONTEXT, hashlib.sha256).digest()
+
+
+def _sign_state(key: bytes, state: str, expires: int) -> str:
+    return hmac.new(key, f"{state}.{expires}".encode(), hashlib.sha256).hexdigest()
+
+
+def _new_state_cookie() -> tuple[str, str]:
+    """Return ``(state, cookie_value)``; requires ``FITBIT_AIR_API_TOKEN`` to be set."""
+    key = _state_signing_key()
+    if key is None:  # pragma: no cover - callers authenticate with the same token first
+        raise RuntimeError("FITBIT_AIR_API_TOKEN is not set")
     state = secrets.token_urlsafe(32)
-    now = _utcnow()
-    with _states_lock:
-        _prune_states(now)
-        _pending_states[state] = now + STATE_TTL
-    return state
+    expires = int((_utcnow() + STATE_TTL).timestamp())
+    return state, f"{state}.{expires}.{_sign_state(key, state, expires)}"
 
 
-def _consume_state(state: str | None) -> bool:
-    if not state:
+def verify_state_cookie(cookie_value: str | None, state: str | None) -> bool:
+    """True iff the cookie is correctly signed, unexpired, and its state equals ``state``."""
+    key = _state_signing_key()
+    if key is None or not cookie_value or not state:
         return False
-    with _states_lock:
-        expires = _pending_states.pop(state, None)
-    return expires is not None and expires > _utcnow()
+    parts = cookie_value.split(".")
+    if len(parts) != 3:
+        return False
+    cookie_state, expires_raw, signature = parts
+    try:
+        expires = int(expires_raw)
+    except ValueError:
+        return False
+    expected_sig = _sign_state(key, cookie_state, expires)
+    if not hmac.compare_digest(signature.encode(), expected_sig.encode()):
+        return False
+    if not hmac.compare_digest(cookie_state.encode(), state.encode()):
+        return False
+    return expires > _utcnow().timestamp()
+
+
+def _set_state_cookie(response: Response, request: Request, value: str) -> None:
+    response.set_cookie(
+        STATE_COOKIE_NAME,
+        value,
+        max_age=int(STATE_TTL.total_seconds()),
+        path=STATE_COOKIE_PATH,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+    )
+
+
+def _clear_state_cookie(response: Response, request: Request) -> Response:
+    response.delete_cookie(
+        STATE_COOKIE_NAME,
+        path=STATE_COOKIE_PATH,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+    )
+    return response
 
 
 def build_authorization_url(state: str) -> str:
@@ -337,27 +395,107 @@ def _error(status_code: int, detail: str, **extra: Any) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"status": "error", **extra, "detail": detail})
 
 
-@router.get("/start")
-def google_auth_start() -> Any:
+_START_FORM_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Connect Google Health</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="font-family: -apple-system, sans-serif; max-width: 32rem; margin: 3rem auto;">
+<h1>Connect Google Health</h1>
+<p>Paste your Fitbit Air API token (<code>FITBIT_AIR_API_TOKEN</code> from
+<code>~/.config/fitbit-air/env</code>) to start Google sign-in.</p>
+{error}
+<form method="post" action="/auth/google/start">
+<input type="password" name="api_token" autocomplete="current-password" required autofocus
+ style="width: 100%; padding: .5rem;">
+<p><button type="submit">Continue to Google</button></p>
+</form></body></html>
+"""
+
+
+def _start_form(status_code: int = 200, error: str | None = None) -> HTMLResponse:
+    err = f'<p style="color: #b00020;">{html.escape(error)}</p>' if error else ""
+    return HTMLResponse(
+        _START_FORM_HTML.format(error=err),
+        status_code=status_code,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _redirect_to_google(request: Request) -> Response:
     if not get_client_id() or not get_client_secret():
         return JSONResponse(status_code=503, content={"detail": NOT_CONFIGURED_DETAIL})
-    return RedirectResponse(build_authorization_url(_new_state()), status_code=302)
+    state, cookie_value = _new_state_cookie()
+    response = RedirectResponse(build_authorization_url(state), status_code=302)
+    response.headers["Cache-Control"] = "no-store"
+    _set_state_cookie(response, request, cookie_value)
+    return response
+
+
+def _unauthorized() -> JSONResponse:
+    return JSONResponse(
+        status_code=401, content={"detail": "Not authenticated"}, headers={"WWW-Authenticate": "Bearer"}
+    )
+
+
+@router.get("/start")
+def google_auth_start(request: Request) -> Response:
+    """Bearer header -> redirect to Google; no credentials -> a local token form (browser UX)."""
+    authorization = request.headers.get("authorization")
+    if authorization is None:
+        return _start_form()
+    if not is_valid_bearer_token(authorization):
+        return _unauthorized()
+    return _redirect_to_google(request)
+
+
+@router.post("/start")
+async def google_auth_start_post(request: Request) -> Response:
+    """Accept the API token as a Bearer header or an ``api_token`` form field (never logged)."""
+    authorized = is_valid_bearer_token(request.headers.get("authorization"))
+    if not authorized:
+        body = await request.body()
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type == "application/x-www-form-urlencoded" and len(body) <= MAX_START_FORM_BYTES:
+            fields = parse_qs(body.decode("utf-8", errors="replace"), max_num_fields=4)
+            supplied = fields.get("api_token", [None])[0]
+            authorized = is_valid_api_token(supplied)
+            if not authorized:
+                return _start_form(401, "That API token is not correct.")
+    if not authorized:
+        return _unauthorized()
+    return _redirect_to_google(request)
 
 
 @router.get("/callback")
 def google_auth_callback(
+    request: Request,
     http_client: Annotated[httpx.Client, Depends(get_oauth_http_client)],
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
     error_description: str | None = None,
+) -> Response:
+    """Public to the bearer middleware (Google's redirect carries no header); protected by
+    the signed state cookie, which only an authenticated ``/start`` can set. The cookie is
+    cleared on every outcome, so each state is single-use in this browser."""
+    return _clear_state_cookie(
+        _google_auth_callback(request, http_client, code, state, error, error_description), request
+    )
+
+
+def _google_auth_callback(
+    request: Request,
+    http_client: httpx.Client,
+    code: str | None,
+    state: str | None,
+    error: str | None,
+    error_description: str | None,
 ) -> JSONResponse:
     if error:
         detail = f"Google authorization failed: {error_description or error}."
         if error == "access_denied":
             detail += " Permissions were not granted; re-visit /auth/google/start to try again."
         return _error(400, detail, error=error)
-    if not _consume_state(state):
+    if not verify_state_cookie(request.cookies.get(STATE_COOKIE_NAME), state):
         return _error(400, "Invalid or expired OAuth state; re-visit /auth/google/start.")
     if not code:
         return _error(400, "Missing authorization code; re-visit /auth/google/start.")
