@@ -1,0 +1,17 @@
+import SwiftUI
+
+@main
+struct FitbitAirApp: App {
+    /// When the app is launched as the XCTest host, skip the real UI so no network request is made.
+    private let isRunningUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    var body: some Scene {
+        WindowGroup {
+            if isRunningUnitTests {
+                Text("Running unit tests")
+            } else {
+                TodayView()
+            }
+        }
+    }
+}

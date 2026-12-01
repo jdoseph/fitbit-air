@@ -151,13 +151,35 @@ def _run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 def test_console_script_entry_point(tmp_path) -> None:
     script = Path(sys.executable).parent / ("fitbit-air-seed.exe" if os.name == "nt" else "fitbit-air-seed")
     assert script.exists(), "fitbit-air-seed console script not installed"
+    before = date.today().isoformat()
     a = tmp_path / "cli_a.db"
     _run([str(script), "--db", str(a)], cwd=tmp_path)
     b = tmp_path / "cli_b.db"
     _run([sys.executable, "-m", "fitbit_air.seed", "--db", str(b)], cwd=tmp_path)
     assert counts(a)["daily_sleep"] == 60
     assert dump(a) == dump(b)
-    assert dump(a)["daily_sleep"][-1][0] == "2026-03-01"
+    # CLI --end-date defaults to the local date; tolerate a midnight rollover between runs.
+    assert dump(a)["daily_sleep"][-1][0] in {before, date.today().isoformat()}
+
+
+def test_cli_end_date_defaults_to_today(tmp_path, monkeypatch, capsys) -> None:
+    import fitbit_air.seed as seed_mod
+
+    monkeypatch.setattr(seed_mod, "_today", lambda: date(2026, 7, 4))
+    path = tmp_path / "today.db"
+    assert main(["--db", str(path), "--days", "5"]) == 0
+    assert "2026-06-30 .. 2026-07-04" in capsys.readouterr().out
+    dates = [r[0] for r in dump(path)["daily_sleep"]]
+    assert (dates[0], dates[-1]) == ("2026-06-30", "2026-07-04")
+
+    # Library default stays pinned to the deterministic Slice 1 window.
+    assert seed_database(tmp_path / "lib.db").end_date == "2026-03-01"
+
+
+def test_cli_end_date_unpatched_is_real_today(tmp_path) -> None:
+    before = date.today().isoformat()
+    assert main(["--db", str(tmp_path / "real.db"), "--days", "1"]) == 0
+    assert dump(tmp_path / "real.db")["daily_sleep"][-1][0] in {before, date.today().isoformat()}
 
 
 def test_cli_default_db_path(tmp_path) -> None:

@@ -11,3 +11,12 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# iOS (XcodeGen generates the project and Info.plist; CI builds into ios/build)
+*.xcodeproj/
+ios/FitbitAir/Info.plist
+ios/build/
+*.ipa
+DerivedData/
+xcuserdata/
+*.xcresult/

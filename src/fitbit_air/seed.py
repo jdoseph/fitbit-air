@@ -119,6 +119,10 @@ def seed_database(
     )
 
 
+def _today() -> date:
+    return date.today()
+
+
 def _parse_date(value: str) -> date:
     try:
         return date.fromisoformat(value)
@@ -148,15 +152,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--end-date",
         type=_parse_date,
-        default=DEFAULT_END_DATE,
-        help="last seeded day, YYYY-MM-DD (default: 2026-03-01)",
+        default=None,
+        help="last seeded day, YYYY-MM-DD (default: today)",
     )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    summary = seed_database(args.db, days=args.days, seed=args.seed, end_date=args.end_date)
+    end_date = _today() if args.end_date is None else args.end_date
+    summary = seed_database(args.db, days=args.days, seed=args.seed, end_date=end_date)
     print(
         f"Seeded {summary.db_path}: {summary.days} days "
         f"({summary.start_date} .. {summary.end_date}), seed={summary.seed}, "
