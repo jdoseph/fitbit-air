@@ -1,0 +1,12 @@
+{
+  "dataPoints": [
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-01", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 1 }, "beatsPerMinute": "58" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-02", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 2 }, "beatsPerMinute": "56" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-03", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 3 }, "beatsPerMinute": "60" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-04", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 4 }, "beatsPerMinute": "57" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-05", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 5 }, "beatsPerMinute": "61" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-06", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 6 }, "beatsPerMinute": "59" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-07", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 7 }, "beatsPerMinute": "55" } },
+    { "dataPointName": "users/me/dataTypes/daily-resting-heart-rate/dataPoints/2026-03-08", "dailyRestingHeartRate": { "date": { "year": 2026, "month": 3, "day": 8 }, "beatsPerMinute": "55" } }
+  ]
+}

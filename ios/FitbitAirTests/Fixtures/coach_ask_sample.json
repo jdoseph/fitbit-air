@@ -1,0 +1,20 @@
+{
+  "question": "Should I run intervals today?",
+  "answer": "(fake coach) For 2026-03-01: you asked \"Should I run intervals today?\". Keep today's effort matched to your recovery and respect any active constraints.",
+  "card": {
+    "id": 4,
+    "card_type": "qa",
+    "title": "Coach Answer",
+    "body": "(fake coach) For 2026-03-01: you asked \"Should I run intervals today?\". Keep today's effort matched to your recovery and respect any active constraints.",
+    "question": "Should I run intervals today?",
+    "target_date": "2026-03-01",
+    "created_at": "2026-03-01T14:00:00Z"
+  },
+  "plan_change_card": null,
+  "usage": {
+    "model": "claude-haiku-5-5",
+    "input_tokens": 2500,
+    "output_tokens": 450,
+    "cost_usd": 0.000475
+  }
+}

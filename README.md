@@ -196,6 +196,32 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/status   # jobs + l
   tailscale serve reset
   ```
 
+## Sleep & Vitals
+
+Slice 5 adds a full Sleep screen (sleep stages, sleep need & 7-day sleep debt, weekly consistency, and a
+rule-based bedtime suggestion) and a Readiness & Vitals screen (a unified Readiness score from Recovery minus
+sleep debt, plus nightly breathing rate, blood oxygen, and skin temperature compared with your last 30 nights).
+Full design: [`docs/specs/slice-05-sleep-vitals.md`](docs/specs/slice-05-sleep-vitals.md).
+
+1. **Seed sample data:** `uv run fitbit-air-seed` fills the last 60 days (ending today) with sleep stages,
+   nightly vitals, a few out-of-range alert nights (including a skin-temperature warning today), and some
+   nights with no SpO2 reading (including yesterday), so every screen state is visible right away.
+2. **Try the new routes with your API token:**
+
+   ```bash
+   TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/sleep
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/vitals
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/readiness
+   ```
+
+   Add `?date=YYYY-MM-DD` to look at another day; without it, each route uses today in `America/Chicago`.
+3. **Open it on your iPhone:** after updating/re-sideloading the latest unsigned `FitbitAir.ipa`, tap the
+   **Sleep** card on Today for stages, sleep need/debt, consistency, and tonight's bedtime suggestion, or tap
+   **Readiness & Vitals** for your unified Readiness score, nightly breathing rate, blood oxygen, skin
+   temperature, and any alerts. Alerts appear in the app only (no texts or push notifications), and a missing
+   SpO2 night is shown as missing data, never as an alert. Fitbit Air has no ECG.
+
 ## Journal (Slice 7)
 
 A daily habit journal for 10 built-in habits (Alcohol, Late Caffeine, Late Meal, Screens Before Bed,
@@ -238,7 +264,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal/impact
 
 1. After this change is merged, download the updated unsigned `FitbitAir.ipa` from the **iOS** GitHub
    Actions run and re-sideload it (same steps as [Sideload & weekly re-signing](#3-sideload--weekly-re-signing-with-sideloadly-free-apple-id)).
-2. Open the **Journal** tab at the bottom of the app (next to **Today**).
+2. Open the **Journal** tab at the bottom of the app (next to **Today** and **Coach**).
 3. **Check-in:** tap **Yes** or **No** for each habit. Tap the highlighted answer again to clear it
    back to "Not logged". Use `<` / `>` to check or edit past days (you can't go past today), and
    **Today** to jump back.
@@ -250,3 +276,92 @@ days** with that score available. Until then it is listed under **Not Enough Dat
 progress (for example `4/5 yes · 6/5 no`). Recovery and Sleep are counted separately, and only days
 that have a score count. These are associations on days you logged a habit, not proof of cause and
 effect.
+
+## Google Health Sync
+
+Fitbit Air imports real wearable data from the **Google Health API v4** (`https://health.googleapis.com`)
+using single-user OAuth 2.0 in Google Cloud **Testing** mode (no public app verification or annual CASA audit is needed).
+Do this sign-in **on your Mac** in a browser pointed at the loopback server. You do **not** need a Tailscale
+redirect URI; keep the callback at `http://127.0.0.1:8000/auth/google/callback`.
+
+### 1. One-time Google Cloud setup
+
+1. Open [Google Cloud Console](https://console.cloud.google.com) and create or select a personal project.
+2. Go to **APIs & Services -> Library**, search for **Google Health API**, and click **Enable**.
+3. Go to **APIs & Services -> OAuth consent screen** (Google Auth Platform):
+   - Set **User Type** to **External** and keep **Publishing status** in **Testing** mode (up to 100 test users; do not publish to production).
+   - Under **Audience / Test users**, add your personal Google email address.
+   - Under **Data Access / Scopes**, add only these 3 read-only Google Health scopes:
+     - `https://www.googleapis.com/auth/googlehealth.sleep.readonly`
+     - `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly`
+     - `https://www.googleapis.com/auth/googlehealth.activity_and_fitness.readonly`
+4. Go to **APIs & Services -> Credentials -> Create Credentials -> OAuth client ID**:
+   - Choose **Web application**.
+   - Under **Authorized redirect URIs**, add `http://127.0.0.1:8000/auth/google/callback`.
+   - Copy the generated **Client ID** and **Client Secret**.
+
+### 2. Environment variables
+
+Add these to `~/.config/fitbit-air/env` (the same file the Mac login service already uses; keep the file mode `600`).
+Do not commit this file, OAuth secrets, token files, or your health database.
+
+```bash
+# append to ~/.config/fitbit-air/env
+GOOGLE_OAUTH_CLIENT_ID="your-client-id.apps.googleusercontent.com"
+GOOGLE_OAUTH_CLIENT_SECRET="your-client-secret"
+
+# Optional overrides (defaults shown):
+# GOOGLE_OAUTH_REDIRECT_URI="http://127.0.0.1:8000/auth/google/callback"
+# FITBIT_AIR_GOOGLE_TOKEN_PATH="~/.config/fitbit-air/google_tokens.json"
+# FITBIT_AIR_DB is already set by the Slice 3 service
+# (default ~/.local/share/fitbit-air/fitbit_air.db)
+```
+
+Tokens are saved outside the repo (`~/.config/fitbit-air/google_tokens.json`) with `0600` file permissions.
+
+### 3. First authorization
+
+Use the Slice 3 server on your Mac (`fitbit-air-serve` / the login service), not a one-off `uvicorn` with a
+different database path. Then, in a browser **on the Mac** (Safari is fine):
+
+1. Open `http://127.0.0.1:8000/auth/google/start`. You'll see a small local form.
+2. Paste your API token (the `FITBIT_AIR_API_TOKEN` value from `~/.config/fitbit-air/env`) and click
+   **Continue to Google**. The token is only checked by your server; it is never put in the Google URL.
+3. Click **Continue** through Google's "Google hasn't verified this app" Testing-mode warning and approve
+   the 3 read-only permissions. Google sends the browser back to `http://127.0.0.1:8000/auth/google/callback`.
+
+Finish the sign-in in the **same browser** within 10 minutes. The start step sets a short-lived, signed,
+HttpOnly cookie that the callback checks. This stops anyone else on your network or tailnet from connecting
+their own Google account. The callback doesn't need the API token, so Google's redirect works. The success
+page shows only a status message (no tokens). The sign-in happens on the Mac, so you don't need a Tailscale
+redirect URI.
+
+Restart the login service after editing the env file so it picks up the new Google client values
+(`launchctl kickstart -k gui/$(id -u)/com.jdoseph.fitbitair.server`, or stop and start `fitbit-air-serve`).
+
+### 4. First manual sync
+
+The sync command uses the same database as the server (`$FITBIT_AIR_DB` from the env file, else
+`~/.local/share/fitbit-air/fitbit_air.db`):
+
+```bash
+# Default sync (14-day initial lookback, then each data type catches up from its own last
+# successful day - 1 day, so a type that was denied (HTTP 403) is backfilled once you grant it):
+uv run fitbit-air-sync
+
+# Sync a specific inclusive America/Chicago date range:
+uv run fitbit-air-sync --from 2026-03-01 --to 2026-03-08
+
+# Preview fetched counts and workout strain without modifying SQLite:
+uv run fitbit-air-sync --dry-run
+```
+
+You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--from`, `--to`, `--dry-run`, `--token-path`).
+
+### 5. Weekly re-authorization
+
+Because the Google Cloud OAuth app stays in **Testing** mode, Google expires refresh tokens after **7 days**.
+When `fitbit-air-sync` exits with code `3` reporting an expired token (`invalid_grant`), re-open
+`http://127.0.0.1:8000/auth/google/start` in a browser on your Mac (convenient to do alongside the weekly iOS sideload).
+If it exits with code `3` because `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` are not set,
+re-authorizing won't help. Add both to `~/.config/fitbit-air/env` and restart the service first.

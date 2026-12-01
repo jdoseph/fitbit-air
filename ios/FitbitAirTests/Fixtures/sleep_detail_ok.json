@@ -1,0 +1,67 @@
+{
+  "date": "2026-03-01",
+  "sleep_score": {
+    "value": 89,
+    "status": "ok",
+    "detail": null
+  },
+  "duration": {
+    "time_in_bed_min": 460,
+    "time_asleep_min": 420,
+    "efficiency_pct": 91.3,
+    "start_time": "2026-03-01T06:00:00Z",
+    "end_time": "2026-03-01T13:00:00Z",
+    "status": "ok",
+    "detail": null
+  },
+  "stages": {
+    "awake_min": 40,
+    "light_min": 220,
+    "deep_min": 90,
+    "rem_min": 110,
+    "total_stage_min": 460,
+    "total_asleep_stage_min": 420,
+    "restorative_min": 200,
+    "awake_pct": 8.7,
+    "light_pct": 47.8,
+    "deep_pct": 19.6,
+    "rem_pct": 23.9,
+    "restorative_pct": 43.5,
+    "to_fall_asleep_min": 12,
+    "after_wake_up_min": 8,
+    "status": "ok",
+    "detail": null
+  },
+  "need_and_debt": {
+    "base_need_min": 480,
+    "debt_min": 120,
+    "debt_contribution_min": 30,
+    "strain_contribution_min": 20,
+    "recommended_need_min": 530,
+    "nights_counted": 7,
+    "window_days": 7,
+    "status": "ok",
+    "detail": null
+  },
+  "consistency": {
+    "value": 87,
+    "bedtime_sd_min": 21.2,
+    "wake_sd_min": 9.5,
+    "typical_bedtime": "00:00",
+    "typical_wake_time": "07:00",
+    "nights_counted": 5,
+    "window_days": 7,
+    "status": "ok",
+    "detail": null
+  },
+  "bedtime_coach": {
+    "suggested_bedtime": "21:40",
+    "target_wake_time": "07:00",
+    "target_sleep_min": 530,
+    "target_in_bed_min": 560,
+    "basis": "personalized",
+    "rationale": "Aim for 21:40 to get 530 min of sleep before your usual 07:00 wake time, helping pay down 120 min of 7-day sleep debt.",
+    "status": "ok",
+    "detail": null
+  }
+}

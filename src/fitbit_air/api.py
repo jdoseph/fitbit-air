@@ -11,9 +11,12 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from fitbit_air import config, db, scoring
+from fitbit_air import config, db, google_auth, scoring
 from fitbit_air.auth import BearerAuthMiddleware, require_bearer_token
+from fitbit_air.coach_api import router as coach_router
 from fitbit_air.jobs import compute_freshness, job_status_out, list_job_states
+from fitbit_air.journal_api import router as journal_router
+from fitbit_air.sleep_vitals_api import router as sleep_vitals_router
 from fitbit_air.models import (
     AcwrOut,
     ProfileOut,
@@ -40,6 +43,10 @@ app = FastAPI(
     dependencies=[Depends(require_bearer_token)],
 )
 app.add_middleware(BearerAuthMiddleware)
+app.include_router(google_auth.router)
+app.include_router(coach_router)
+app.include_router(journal_router)
+app.include_router(sleep_vitals_router)
 
 
 def get_db_path() -> str:
@@ -222,8 +229,3 @@ def status(db_path: Annotated[str, Depends(get_db_path)]) -> StatusResponse:
             freshness=compute_freshness(conn, now=now),
             jobs=[job_status_out(s) for s in list_job_states(conn)],
         )
-
-
-from fitbit_air.journal_api import router as journal_router
-
-app.include_router(journal_router)
