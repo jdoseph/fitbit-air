@@ -94,7 +94,9 @@ def _user_text(messages: list[dict[str, Any]]) -> str:
 
 
 def _target_date(prompt: str) -> str:
-    match = re.search(rf"^{re.escape(TARGET_DATE_PREFIX)}(\d{{4}}-\d{{2}}-\d{{2}})", prompt, re.M)
+    match = re.search(
+        rf"^{re.escape(TARGET_DATE_PREFIX)}(\d{{4}}-\d{{2}}-\d{{2}})", prompt, re.MULTILINE
+    )
     return match.group(1) if match else "today"
 
 
@@ -130,7 +132,7 @@ class _FakeMessages:
                 "card_type": "qa",
                 "title": "Coach Answer",
                 "body": (
-                    f"(fake coach) For {target}: you asked \"{question}\". Keep today's effort "
+                    f'(fake coach) For {target}: you asked "{question}". Keep today\'s effort '
                     "matched to your recovery and respect any active constraints."
                 ),
                 "coach_note": None,

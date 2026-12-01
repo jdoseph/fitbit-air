@@ -21,7 +21,11 @@ from fitbit_air.coach_budget import (
     get_budget_status,
     utc_now,
 )
-from fitbit_air.coach_client import CoachClient, CoachClientConfigError, resolve_client_from_env
+from fitbit_air.coach_client import (
+    CoachClient,
+    CoachClientConfigError,
+    resolve_client_from_env,
+)
 from fitbit_air.coach_models import (
     AskRequest,
     AskResponse,
@@ -58,7 +62,9 @@ def get_now() -> datetime:
     return utc_now()
 
 
-def _connection(db_path: Annotated[str, Depends(get_coach_db_path)]) -> Iterator[sqlite3.Connection]:
+def _connection(
+    db_path: Annotated[str, Depends(get_coach_db_path)],
+) -> Iterator[sqlite3.Connection]:
     with closing(db.get_connection(db_path)) as conn:
         yield conn
 
@@ -153,7 +159,8 @@ def coach_ask(request: AskRequest, conn: Conn, now: Now, provider: Provider) -> 
         answer=result.answer,
         card=FeedCardOut.from_card(result.card),
         plan_change_card=(
-            None if result.plan_change_card is None
+            None
+            if result.plan_change_card is None
             else FeedCardOut.from_card(result.plan_change_card)
         ),
         usage=_usage_out(result.model, result.usage),

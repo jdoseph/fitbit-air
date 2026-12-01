@@ -129,13 +129,12 @@ def _metric_rows(conn: sqlite3.Connection, target: date, days: int) -> tuple[lis
     return rows, summary
 
 
-def _memory_section(
-    conn: sqlite3.Connection, target: date, trim_notes: bool
-) -> list[str]:
+def _memory_section(conn: sqlite3.Connection, target: date, trim_notes: bool) -> list[str]:
     lines = ["## Active goals"]
     goals = coach_db.list_goals(conn, active_only=True)
     lines += [
-        f"- {g.title}" + (f" (target {g.target_date})" if g.target_date else "")
+        f"- {g.title}"
+        + (f" (target {g.target_date})" if g.target_date else "")
         + (f": {g.detail}" if g.detail else "")
         for g in goals
     ] or ["- none recorded"]
@@ -164,14 +163,19 @@ def _task_section(task: Task, target: date, question: str | None) -> list[str]:
     if task == "brief":
         return [
             TASK_BRIEF_MARKER,
-            f"Write Joseph's morning brief / daily insight for {target.isoformat()}: summarize "
-            "readiness from today's scores and recent trends, and recommend today's training. "
-            'Use card_type "insight", or "plan_change" with a plan_update if the plan must change.',
+            (
+                f"Write Joseph's morning brief / daily insight for {target.isoformat()}: "
+                "summarize readiness from today's scores and recent trends, and recommend "
+                'today\'s training. Use card_type "insight", or "plan_change" with a '
+                "plan_update if the plan must change."
+            ),
         ]
     return [
         TASK_ASK_MARKER,
-        'Answer Joseph\'s question using the data above. Use card_type "qa"; include a '
-        "plan_update only if the answer changes the training plan.",
+        (
+            'Answer Joseph\'s question using the data above. Use card_type "qa"; include a '
+            "plan_update only if the answer changes the training plan."
+        ),
         f"{QUESTION_OPEN}{question or ''}{QUESTION_CLOSE}",
     ]
 
@@ -221,9 +225,7 @@ def assemble_prompts(
     """System + user prompt; shrinks to a 30-day window and trims notes above the soft target."""
     user = build_user_prompt(conn, target, task, question, DEFAULT_WINDOW_DAYS)
     if estimate_prompt_tokens(SYSTEM_PROMPT, user) > PROMPT_TOKEN_TARGET:
-        user = build_user_prompt(
-            conn, target, task, question, SHRUNK_WINDOW_DAYS, trim_notes=True
-        )
+        user = build_user_prompt(conn, target, task, question, SHRUNK_WINDOW_DAYS, trim_notes=True)
     return SYSTEM_PROMPT, user
 
 
@@ -245,7 +247,7 @@ class CoachOutput:
     plan_update: PlanUpdate | None
 
 
-_FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?\s*```\s*$", re.S)
+_FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL)
 
 
 def _str_or_none(value: Any) -> str | None:
@@ -276,7 +278,10 @@ def parse_coach_output(text: str, default_title: str) -> CoachOutput:
     plan_update = None
     raw_plan = data.get("plan_update")
     if isinstance(raw_plan, dict):
-        p_title, p_summary = _str_or_none(raw_plan.get("title")), _str_or_none(raw_plan.get("summary"))
+        p_title, p_summary = (
+            _str_or_none(raw_plan.get("title")),
+            _str_or_none(raw_plan.get("summary")),
+        )
         if p_title and p_summary:
             plan_update = PlanUpdate(title=p_title, summary=p_summary)
 
