@@ -783,7 +783,7 @@ class _Sync:
                 nonlocal sessions
                 points = self.client.reconcile(
                     "exercise",
-                    filter=exercise_filter(*self._utc_window("exercise")),
+                    filter=exercise_filter(*self.windows["exercise"]),
                     page_size=SESSION_PAGE_SIZE,
                 )
                 summary.fetched = len(points)

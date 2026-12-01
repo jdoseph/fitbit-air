@@ -48,6 +48,16 @@ class GoogleHealthForbiddenError(GoogleHealthApiError):
 
 
 # --- Filter helpers (snake_case prefixes; kebab-case stays in the URL path) -----------------
+#
+# Grammar source of truth: https://developers.google.com/health/filters
+#   * AIP-160 filters; ONLY two comparators: ``>=`` (inclusive lower) and ``<`` (exclusive
+#     upper). ``<=``, ``>`` or ``=`` -> HTTP 400 INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR.
+#   * Bounds combine with ``AND`` only; never mix physical and civil bounds in one filter.
+#   * Physical time literals: RFC 3339 ending in ``Z`` or a UTC offset.
+#   * Civil time literals: ``YYYY-MM-DD`` or ``YYYY-MM-DDTHH:mm:ss`` (no ``Z``).
+#   * Documented fields: Daily -> ``{type}.date``; Sleep -> ``sleep.interval.end_time`` /
+#     ``civil_end_time``; Exercise -> ``exercise.interval.civil_start_time`` ONLY;
+#     Sample (heart-rate) -> ``{type}.sample_time.physical_time`` / ``civil_time``.
 
 
 def filter_prefix(data_type: str) -> str:
@@ -63,22 +73,37 @@ def format_utc(dt: datetime) -> str:
     return base + "Z"
 
 
+def civil_date_range_filter(field: str, start: date, end: date) -> str:
+    """Closed-open civil-date filter covering the inclusive dates ``start..end``.
+
+    See https://developers.google.com/health/filters (only ``>=`` / ``<`` are legal).
+    """
+    upper = end + timedelta(days=1)
+    return f'{field} >= "{start.isoformat()}" AND {field} < "{upper.isoformat()}"'
+
+
 def daily_date_filter(data_type: str, start: date, end: date) -> str:
-    p = filter_prefix(data_type)
-    return f'{p}.date >= "{start.isoformat()}" AND {p}.date <= "{end.isoformat()}"'
+    """Daily record types filter on ``{snake}.date`` (https://developers.google.com/health/filters)."""
+    return civil_date_range_filter(f"{filter_prefix(data_type)}.date", start, end)
 
 
 def time_range_filter(field: str, start_utc: datetime, end_utc: datetime) -> str:
+    """Closed-open physical-time filter (https://developers.google.com/health/filters)."""
     return f'{field} >= "{format_utc(start_utc)}" AND {field} < "{format_utc(end_utc)}"'
 
 
 def sleep_filter(start_utc: datetime, end_utc: datetime) -> str:
-    # `sleep` only supports filtering by interval END time.
+    # `sleep` only supports filtering by interval END time (physical or civil).
     return time_range_filter("sleep.interval.end_time", start_utc, end_utc)
 
 
-def exercise_filter(start_utc: datetime, end_utc: datetime) -> str:
-    return time_range_filter("exercise.interval.start_time", start_utc, end_utc)
+def exercise_filter(start: date, end: date) -> str:
+    """Inclusive local dates ``start..end`` on ``exercise.interval.civil_start_time``.
+
+    Exercise only documents the civil start-time field
+    (https://developers.google.com/health/filters), so the bounds are civil dates.
+    """
+    return civil_date_range_filter("exercise.interval.civil_start_time", start, end)
 
 
 def heart_rate_filter(start_utc: datetime, end_utc: datetime) -> str:

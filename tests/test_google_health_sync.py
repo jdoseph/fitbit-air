@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -102,6 +103,78 @@ RIDE_HR_0306 = {
 }
 
 
+# --- Strict Google Health v4 filter grammar (https://developers.google.com/health/filters) ---
+
+_PHYSICAL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
+_CIVIL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$")
+_CLAUSE_RE = re.compile(r'^(?P<field>[^\s<>=!]+)\s*(?P<op>>=|<=|!=|<|>|=)\s*"(?P<lit>[^"]*)"$')
+_DAILY_TYPES = (
+    "daily-resting-heart-rate",
+    "daily-heart-rate-variability",
+    "daily-respiratory-rate",
+    "daily-oxygen-saturation",
+    "daily-sleep-temperature-derivations",
+)
+# data type -> {documented filter field: "physical" | "civil"}
+DOCUMENTED_FILTER_FIELDS: dict[str, dict[str, str]] = {
+    **{t: {f"{t.replace('-', '_')}.date": "civil"} for t in _DAILY_TYPES},
+    "sleep": {"sleep.interval.end_time": "physical", "sleep.interval.civil_end_time": "civil"},
+    "exercise": {"exercise.interval.civil_start_time": "civil"},
+    "heart-rate": {
+        "heart_rate.sample_time.physical_time": "physical",
+        "heart_rate.sample_time.civil_time": "civil",
+    },
+}
+
+
+def filter_grammar_error(data_type: str, filt: str) -> str | None:
+    """Official-style reason string if ``filt`` violates the documented v4 grammar, else ``None``.
+
+    Requires ``<field> >= "<lit>" AND <field> < "<lit>"`` on one documented field for the
+    path's data type, with literals matching that field's physical/civil format.
+    """
+    allowed = DOCUMENTED_FILTER_FIELDS.get(data_type)
+    if allowed is None:
+        return f"INVALID_DATA_POINT_FILTER: no filter fields documented for {data_type}"
+    clauses = filt.split(" AND ")
+    parsed = [_CLAUSE_RE.match(c.strip()) for c in clauses]
+    if any(m is None for m in parsed):
+        return f"INVALID_DATA_POINT_FILTER: cannot parse {filt!r}"
+    matches = [m for m in parsed if m is not None]
+    for m in matches:
+        if m["op"] not in (">=", "<"):
+            return f"INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR: {m['op']!r} in {filt!r}"
+    for m in matches:
+        if "-" in m["field"]:
+            return f"INVALID_DATA_POINT_FILTER: hyphenated filter id {m['field']!r}"
+        if m["field"] not in allowed:
+            return f"INVALID_DATA_POINT_FILTER: unsupported field {m['field']!r} for {data_type}"
+    if len(matches) != 2 or [m["op"] for m in matches] != [">=", "<"]:
+        return f"INVALID_DATA_POINT_FILTER: expected '>= ... AND < ...' bounds, got {filt!r}"
+    lower, upper = matches
+    if lower["field"] != upper["field"]:
+        return f"INVALID_DATA_POINT_FILTER: bounds on different fields in {filt!r}"
+    kind = allowed[lower["field"]]
+    pattern = _PHYSICAL_RE if kind == "physical" else _CIVIL_RE
+    for m in matches:
+        if not pattern.match(m["lit"]):
+            return f"INVALID_DATA_POINT_FILTER: {m['lit']!r} is not a valid {kind} time literal"
+    return None
+
+
+def _filter_400(reason: str) -> httpx.Response:
+    return httpx.Response(
+        400,
+        json={
+            "error": {
+                "code": 400,
+                "message": f"Invalid data point filter: {reason}.",
+                "status": "INVALID_ARGUMENT",
+            }
+        },
+    )
+
+
 def _build_fixture_transport(
     fixtures: dict[str, Any] | None = None,
     *,
@@ -132,7 +205,15 @@ def _build_fixture_transport(
         path = urlparse(str(request.url)).path
         # /v4/users/me/dataTypes/{data_type}/dataPoints:{method}
         tail = path.split("/dataTypes/", 1)[1]
-        data_type, _method = tail.split("/dataPoints:", 1)
+        data_type, method = tail.split("/dataPoints:", 1)
+
+        # Reject (like real Google Health) any :reconcile filter outside the documented grammar,
+        # before any fixture or override is served.
+        if method == "reconcile":
+            filt = parse_qs(urlparse(str(request.url)).query).get("filter", [""])[0]
+            reason = filter_grammar_error(data_type, filt)
+            if reason is not None:
+                return _filter_400(reason)
 
         if data_type in ov:
             custom = ov[data_type]
@@ -268,7 +349,8 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
         q = parse_qs(urlparse(str(req.url)).query)
         prefix = dt.replace("-", "_")
         assert q["pageSize"] == [str(DAILY_PAGE_SIZE)]
-        assert q["filter"] == [f'{prefix}.date >= "2026-03-01" AND {prefix}.date <= "2026-03-08"']
+        # Closed-open civil window: inclusive 03-01..03-08 -> [03-01, 03-09).
+        assert q["filter"] == [f'{prefix}.date >= "2026-03-01" AND {prefix}.date < "2026-03-09"']
 
     # Rollups: POST :dailyRollUp with closed-open CivilTimeInterval [03-01, 03-09) and no pageToken on p1.
     for dt in ("steps", "active-zone-minutes"):
@@ -286,10 +368,12 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
             "pageSize": 14,
         }
 
-    # Exercise: GET :reconcile, pageSize=25, exercise.interval.start_time.
+    # Exercise: GET :reconcile, pageSize=25, documented civil_start_time with civil dates.
     ex_q = parse_qs(urlparse(str(by_type["exercise"][0].url)).query)
     assert ex_q["pageSize"] == [str(SESSION_PAGE_SIZE)]
-    assert "exercise.interval.start_time >=" in ex_q["filter"][0]
+    assert ex_q["filter"] == [
+        'exercise.interval.civil_start_time >= "2026-03-01" AND exercise.interval.civil_start_time < "2026-03-09"'
+    ]
 
     # Heart-rate: 1-day chunks (8 days) + page 2 via nextPageToken -> 9 total requests, pageSize=10000.
     assert len(by_type["heart-rate"]) == 9
@@ -1108,3 +1192,135 @@ def test_cli_exits_3_with_env_file_hint_when_oauth_client_env_missing(
     assert "restart" in err
     assert "Open /auth/google/start to re-authorize" not in err
     assert "Google authorization required" not in err
+
+
+# --- Filter grammar (https://developers.google.com/health/filters) -----------------------
+
+
+def test_filter_helpers_emit_documented_closed_open_grammar() -> None:
+    from fitbit_air.google_health_client import (
+        daily_date_filter,
+        exercise_filter,
+        heart_rate_filter,
+        sleep_filter,
+    )
+
+    s, e = date(2026, 3, 1), date(2026, 3, 8)
+    assert daily_date_filter("daily-resting-heart-rate", s, e) == (
+        'daily_resting_heart_rate.date >= "2026-03-01" AND daily_resting_heart_rate.date < "2026-03-09"'
+    )
+    # Month/year rollover on the exclusive upper bound.
+    assert daily_date_filter("daily-heart-rate-variability", date(2026, 12, 1), date(2026, 12, 31)).endswith(
+        'daily_heart_rate_variability.date < "2027-01-01"'
+    )
+    assert exercise_filter(s, e) == (
+        'exercise.interval.civil_start_time >= "2026-03-01" AND exercise.interval.civil_start_time < "2026-03-09"'
+    )
+    lo = datetime(2026, 3, 1, 6, tzinfo=UTC)
+    hi = datetime(2026, 3, 9, 5, tzinfo=UTC)
+    assert sleep_filter(lo, hi) == (
+        'sleep.interval.end_time >= "2026-03-01T06:00:00Z" AND sleep.interval.end_time < "2026-03-09T05:00:00Z"'
+    )
+
+    for dt in ghsync.DAILY_VITAL_TYPES:
+        f = daily_date_filter(dt, s, e)
+        assert "<=" not in f and "-" not in f.split(" ", 1)[0]
+        assert filter_grammar_error(dt, f) is None
+    assert filter_grammar_error("exercise", exercise_filter(s, e)) is None
+    assert filter_grammar_error("sleep", sleep_filter(lo, hi)) is None
+    assert filter_grammar_error("heart-rate", heart_rate_filter(lo, hi)) is None
+
+
+@pytest.mark.parametrize(
+    ("data_type", "filt", "reason"),
+    [
+        # Illegal comparators.
+        (
+            "daily-resting-heart-rate",
+            'daily_resting_heart_rate.date >= "2026-03-01" AND daily_resting_heart_rate.date <= "2026-03-08"',
+            "INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR",
+        ),
+        (
+            "daily-resting-heart-rate",
+            'daily_resting_heart_rate.date > "2026-03-01" AND daily_resting_heart_rate.date < "2026-03-08"',
+            "INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR",
+        ),
+        (
+            "daily-resting-heart-rate",
+            'daily_resting_heart_rate.date = "2026-03-01"',
+            "INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR",
+        ),
+        # Hyphenated (kebab-case) filter id.
+        (
+            "daily-resting-heart-rate",
+            'daily-resting-heart-rate.date >= "2026-03-01" AND daily-resting-heart-rate.date < "2026-03-09"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        # Undocumented fields.
+        (
+            "exercise",
+            'exercise.interval.start_time >= "2026-03-01T06:00:00Z" AND exercise.interval.start_time < "2026-03-09T05:00:00Z"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        (
+            "sleep",
+            'sleep.interval.start_time >= "2026-03-01T06:00:00Z" AND sleep.interval.start_time < "2026-03-09T05:00:00Z"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        # Wrong literal kind: date-only physical bound; Z on a civil bound.
+        (
+            "heart-rate",
+            'heart_rate.sample_time.physical_time >= "2026-03-01" AND heart_rate.sample_time.physical_time < "2026-03-02"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        (
+            "exercise",
+            'exercise.interval.civil_start_time >= "2026-03-01T06:00:00Z" AND exercise.interval.civil_start_time < "2026-03-09"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        # Missing upper bound / OR / mixed fields.
+        ("daily-respiratory-rate", 'daily_respiratory_rate.date >= "2026-03-01"', "INVALID_DATA_POINT_FILTER"),
+        (
+            "daily-respiratory-rate",
+            'daily_respiratory_rate.date >= "2026-03-01" OR daily_respiratory_rate.date < "2026-03-09"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        (
+            "sleep",
+            'sleep.interval.end_time >= "2026-03-01T06:00:00Z" AND sleep.interval.civil_end_time < "2026-03-09"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+    ],
+)
+def test_strict_mock_filter_validator_rejects_illegal_filters(data_type: str, filt: str, reason: str) -> None:
+    err = filter_grammar_error(data_type, filt)
+    assert err is not None and err.startswith(reason)
+
+
+@pytest.mark.parametrize(
+    ("data_type", "filt"),
+    [
+        ("daily-heart-rate-variability", 'daily_heart_rate_variability.date >= "2026-03-01" AND daily_heart_rate_variability.date < "2026-03-08"'),
+        ("exercise", 'exercise.interval.civil_start_time >= "2026-03-01" AND exercise.interval.civil_start_time < "2026-03-08"'),
+        ("sleep", 'sleep.interval.civil_end_time >= "2026-03-04T05:00:00" AND sleep.interval.civil_end_time < "2026-03-04T12:00:00"'),
+        ("heart-rate", 'heart_rate.sample_time.physical_time >= "2026-03-01T00:00:00-08:00" AND heart_rate.sample_time.physical_time < "2026-03-02T00:00:00Z"'),
+        ("heart-rate", 'heart_rate.sample_time.civil_time >= "2026-03-01T08:00:00" AND heart_rate.sample_time.civil_time < "2026-03-01T09:00:00"'),
+    ],
+)
+def test_strict_mock_filter_validator_accepts_documented_filters(data_type: str, filt: str) -> None:
+    assert filter_grammar_error(data_type, filt) is None
+
+
+def test_strict_mock_returns_400_for_inclusive_daily_upper_bound(token_path: Path) -> None:
+    from fitbit_air.google_health_client import GoogleHealthApiError, GoogleHealthClient
+
+    transport, captured = _build_fixture_transport()
+    bad = 'daily_resting_heart_rate.date >= "2026-03-01" AND daily_resting_heart_rate.date <= "2026-03-08"'
+    with httpx.Client(transport=transport) as http:
+        client = GoogleHealthClient(http, token_path=token_path, sleep_fn=lambda _s: None)
+        with pytest.raises(GoogleHealthApiError) as exc:
+            client.reconcile("daily-resting-heart-rate", filter=bad, page_size=DAILY_PAGE_SIZE)
+    assert exc.value.status_code == 400
+    assert "INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR" in str(exc.value)
+    # Fixture was never served: exactly one reconcile call, rejected.
+    assert sum("/dataPoints:reconcile" in str(r.url) for r in captured) == 1
