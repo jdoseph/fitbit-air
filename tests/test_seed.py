@@ -163,3 +163,58 @@ def test_console_script_entry_point(tmp_path) -> None:
 def test_cli_default_db_path(tmp_path) -> None:
     _run([sys.executable, "-m", "fitbit_air.seed", "--days", "3"], cwd=tmp_path)
     assert counts(tmp_path / "fitbit_air.db")["daily_sleep"] == 3
+
+
+def test_main_treats_empty_env_db_as_unset(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FITBIT_AIR_DB", "")
+    assert main(["--days", "3"]) == 0
+    assert counts(tmp_path / "fitbit_air.db")["daily_sleep"] == 3
+
+
+def test_reseed_is_atomic_on_failure(seeded, monkeypatch) -> None:
+    before = dump(seeded)
+    real_insert = db.insert_workout
+    calls = 0
+
+    def flaky_insert(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 5:
+            raise RuntimeError("boom mid-seed")
+        return real_insert(*args, **kwargs)
+
+    monkeypatch.setattr(db, "insert_workout", flaky_insert)
+    with pytest.raises(RuntimeError, match="boom mid-seed"):
+        seed_database(seeded, seed=7)  # different seed -> would change rows if committed
+    assert dump(seeded) == before  # clear + partial inserts rolled back
+
+
+def test_seed_does_not_commit_per_row(tmp_path, monkeypatch) -> None:
+    commits = 0
+    real_connect = db.get_connection
+
+    class CountingConn:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+        def commit(self):
+            nonlocal commits
+            commits += 1
+            self._conn.commit()
+
+        def __enter__(self):
+            return self._conn.__enter__()
+
+        def __exit__(self, *exc):
+            nonlocal commits
+            if exc[0] is None:
+                commits += 1
+            return self._conn.__exit__(*exc)
+
+    monkeypatch.setattr(db, "get_connection", lambda p: CountingConn(real_connect(p)))
+    seed_database(tmp_path / "s.db")
+    assert commits == 1

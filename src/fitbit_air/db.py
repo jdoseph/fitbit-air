@@ -108,6 +108,7 @@ def upsert_user_profile(
     max_hr_bpm: int = 190,
     default_rhr_bpm: float = 55.0,
     default_sleep_need_min: int = 480,
+    commit: bool = True,
 ) -> None:
     conn.execute(
         """
@@ -121,7 +122,8 @@ def upsert_user_profile(
         """,
         (name, max_hr_bpm, default_rhr_bpm, default_sleep_need_min),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 # --- Upserts / inserts ---------------------------------------------------------------
@@ -133,6 +135,8 @@ def upsert_sleep(
     time_in_bed_min: int,
     time_asleep_min: int,
     sleep_need_min: int | None = None,
+    *,
+    commit: bool = True,
 ) -> None:
     conn.execute(
         """
@@ -145,25 +149,32 @@ def upsert_sleep(
         """,
         (_iso(day), time_in_bed_min, time_asleep_min, sleep_need_min),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def upsert_rhr(conn: sqlite3.Connection, day: DateLike, rhr_bpm: float) -> None:
+def upsert_rhr(
+    conn: sqlite3.Connection, day: DateLike, rhr_bpm: float, *, commit: bool = True
+) -> None:
     conn.execute(
         "INSERT INTO daily_rhr (date, rhr_bpm) VALUES (?, ?) "
         "ON CONFLICT (date) DO UPDATE SET rhr_bpm = excluded.rhr_bpm",
         (_iso(day), rhr_bpm),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
-def upsert_hrv(conn: sqlite3.Connection, day: DateLike, rmssd_ms: float) -> None:
+def upsert_hrv(
+    conn: sqlite3.Connection, day: DateLike, rmssd_ms: float, *, commit: bool = True
+) -> None:
     conn.execute(
         "INSERT INTO daily_hrv (date, rmssd_ms) VALUES (?, ?) "
         "ON CONFLICT (date) DO UPDATE SET rmssd_ms = excluded.rmssd_ms",
         (_iso(day), rmssd_ms),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def insert_workout(
@@ -174,13 +185,16 @@ def insert_workout(
     avg_hr_bpm: float,
     max_hr_bpm: float,
     sport: str | None = None,
+    *,
+    commit: bool = True,
 ) -> int:
     cur = conn.execute(
         "INSERT INTO workouts (date, start_time, duration_min, avg_hr_bpm, max_hr_bpm, sport) "
         "VALUES (?, ?, ?, ?, ?, ?)",
         (_iso(day), start_time, duration_min, avg_hr_bpm, max_hr_bpm, sport),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return int(cur.lastrowid or 0)
 
 

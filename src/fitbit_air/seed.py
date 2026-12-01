@@ -48,17 +48,19 @@ def seed_database(
     rng = random.Random(seed)
     start_date = end_date - timedelta(days=days - 1)
 
-    with closing(db.get_connection(db_path)) as conn:
+    # Clear + all inserts run in one transaction: ``with conn`` commits on success
+    # and rolls back on any exception, so a failed re-seed leaves the old data intact.
+    with closing(db.get_connection(db_path)) as conn, conn:
         for table in db.DATA_TABLES:
             conn.execute(f"DELETE FROM {table}")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'workouts'")
-        conn.commit()
         db.upsert_user_profile(
             conn,
             name="Joseph Do",
             max_hr_bpm=190,
             default_rhr_bpm=55.0,
             default_sleep_need_min=480,
+            commit=False,
         )
 
         workout_rows = 0
@@ -69,13 +71,13 @@ def seed_database(
             time_in_bed = rng.randint(420, 540)
             time_asleep = min(time_in_bed, round(time_in_bed * rng.uniform(0.82, 0.96)))
             sleep_need = None if rng.random() < NULL_SLEEP_NEED_PROBABILITY else 480
-            db.upsert_sleep(conn, day, time_in_bed, time_asleep, sleep_need)
+            db.upsert_sleep(conn, day, time_in_bed, time_asleep, sleep_need, commit=False)
 
             # Resting HR and HRV
             rhr = round(_clamp(rng.gauss(55.0, 2.5), 49.0, 62.0), 1)
             hrv = round(_clamp(rng.gauss(60.0, 8.0), 42.0, 82.0), 1)
-            db.upsert_rhr(conn, day, rhr)
-            db.upsert_hrv(conn, day, hrv)
+            db.upsert_rhr(conn, day, rhr, commit=False)
+            db.upsert_hrv(conn, day, hrv, commit=False)
 
             # Workouts
             if rng.random() < REST_DAY_PROBABILITY:
@@ -100,6 +102,7 @@ def seed_database(
                     float(avg_hr),
                     float(max_hr),
                     sport,
+                    commit=False,
                 )
                 workout_rows += 1
 
@@ -137,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--db",
-        default=os.environ.get("FITBIT_AIR_DB", DEFAULT_DB_PATH),
+        default=os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH,
         help="SQLite path (default: $FITBIT_AIR_DB, else fitbit_air.db)",
     )
     parser.add_argument("--days", type=_positive_int, default=DEFAULT_DAYS)

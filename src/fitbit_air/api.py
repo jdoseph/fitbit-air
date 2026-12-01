@@ -22,8 +22,11 @@ app = FastAPI(title="Fitbit Air", version="0.1.0")
 
 
 def get_db_path() -> str:
-    """Resolve the SQLite path per request from ``FITBIT_AIR_DB``."""
-    return os.environ.get("FITBIT_AIR_DB", DEFAULT_DB_PATH)
+    """Resolve the SQLite path per request from ``FITBIT_AIR_DB``.
+
+    An empty value is treated as unset so we never open SQLite's unnamed temp DB.
+    """
+    return os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH
 
 
 def _today() -> date:

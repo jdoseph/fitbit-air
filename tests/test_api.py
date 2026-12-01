@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fitbit_air import db
-from fitbit_air.api import app, daily_loads
+from fitbit_air.api import DEFAULT_DB_PATH, app, daily_loads, get_db_path
 from fitbit_air.scoring import workout_trimp
 from fitbit_air.seed import seed_database
 
@@ -215,3 +215,10 @@ def test_acwr_zero_chronic_load_from_db(client, db_path) -> None:
     assert (acwr["status"], acwr["value"], acwr["acute_load"], acwr["chronic_load"]) == (
         "zero_chronic_load", None, 0.0, 0.0,
     )
+
+
+def test_empty_db_env_is_treated_as_unset(monkeypatch) -> None:
+    monkeypatch.setenv("FITBIT_AIR_DB", "")
+    assert get_db_path() == DEFAULT_DB_PATH
+    monkeypatch.delenv("FITBIT_AIR_DB")
+    assert get_db_path() == DEFAULT_DB_PATH
