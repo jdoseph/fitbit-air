@@ -192,6 +192,7 @@ def parse_duration_s(value: Any) -> float | None:
 
 
 def parse_civil_date(value: Any) -> date | None:
+    """``google.type.Date`` (``{year, month, day}``) -> ``date``."""
     if not isinstance(value, dict):
         return None
     try:
@@ -300,8 +301,21 @@ def parse_daily_skin_temp(
     return out
 
 
+def parse_civil_date_time_date(value: Any) -> date | None:
+    """Local date of an official ``CivilDateTime`` (``{"date": {...}, "time": {...}}``).
+
+    https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints
+    A flat ``Date`` is accepted as a lenient fallback.
+    """
+    if not isinstance(value, dict):
+        return None
+    if "date" in value:
+        return parse_civil_date(value.get("date"))
+    return parse_civil_date(value)
+
+
 def _rollup_date(item: dict[str, Any]) -> str | None:
-    d = parse_civil_date(item.get("civilStartTime"))
+    d = parse_civil_date_time_date(item.get("civilStartTime"))
     return None if d is None else d.isoformat()
 
 

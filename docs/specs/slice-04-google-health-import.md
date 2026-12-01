@@ -124,12 +124,12 @@ All ingestion targets **Google Health API v4** (`https://health.googleapis.com`)
   POST https://health.googleapis.com/v4/users/me/dataTypes/{dataType}/dataPoints:dailyRollUp
   ```
   - Used for `steps` and `active-zone-minutes` so Google reconciles sources, drops off-wrist windows, and returns 1 daily bucket per calendar day instead of 1,440 1-minute points/day.
-  - Request body (`CivilTimeInterval` is closed-open `[start, end)`, so `end` is `end_date + 1 day`):
+  - Request body (`CivilTimeInterval` is closed-open `[start, end)`, so `end` is `end_date + 1 day`; `start`/`end` are `CivilDateTime` `{date, time}` — `time` defaults to midnight — not a flat `Date`; see the `:dailyRollUp` example in https://developers.google.com/health/filters):
     ```json
     {
       "range": {
-        "start": {"year": 2026, "month": 3, "day": 1},
-        "end":   {"year": 2026, "month": 3, "day": 9}
+        "start": {"date": {"year": 2026, "month": 3, "day": 1}, "time": {"hours": 0, "minutes": 0, "seconds": 0, "nanos": 0}},
+        "end":   {"date": {"year": 2026, "month": 3, "day": 9}, "time": {"hours": 0, "minutes": 0, "seconds": 0, "nanos": 0}}
       },
       "windowSizeDays": 1,
       "pageSize": 14,
@@ -142,8 +142,8 @@ All ingestion targets **Google Health API v4** (`https://health.googleapis.com`)
     {
       "rollupDataPoints": [
         {
-          "civilStartTime": {"year": 2026, "month": 3, "day": 1},
-          "civilEndTime":   {"year": 2026, "month": 3, "day": 2},
+          "civilStartTime": {"date": {"year": 2026, "month": 3, "day": 1}, "time": {}},
+          "civilEndTime":   {"date": {"year": 2026, "month": 3, "day": 2}, "time": {}},
           "steps": {"countSum": "9037"}
         }
       ],
@@ -164,11 +164,11 @@ Request **only** these 3 read-only scopes (never `.writeonly`, `.irn.readonly`, 
 | Metric | URL `dataType` (kebab-case) | Method | Filter / Request Window | Payload Field (camelCase) | Required Scope | Target Table(s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Sleep | `sleep` | `GET :reconcile` (`pageSize=25`) | `sleep.interval.end_time >= "{utc_start}" AND sleep.interval.end_time < "{utc_end}"` | `sleep` | `.sleep.readonly` | `daily_sleep`, `sleep_stages` |
-| Daily RHR | `daily-resting-heart-rate` | `GET :reconcile` | `daily_resting_heart_rate.date >= "{start}" AND daily_resting_heart_rate.date <= "{end}"` | `dailyRestingHeartRate` | `.health_metrics_and_measurements.readonly` | `daily_rhr` |
-| Daily HRV | `daily-heart-rate-variability` | `GET :reconcile` | `daily_heart_rate_variability.date >= "{start}" AND daily_heart_rate_variability.date <= "{end}"` | `dailyHeartRateVariability` | `.health_metrics_and_measurements.readonly` | `daily_hrv` |
-| Respiratory rate | `daily-respiratory-rate` | `GET :reconcile` | `daily_respiratory_rate.date >= "{start}" AND daily_respiratory_rate.date <= "{end}"` | `dailyRespiratoryRate` | `.health_metrics_and_measurements.readonly` | `daily_respiratory_rate` |
-| SpO2 | `daily-oxygen-saturation` | `GET :reconcile` | `daily_oxygen_saturation.date >= "{start}" AND daily_oxygen_saturation.date <= "{end}"` | `dailyOxygenSaturation` | `.health_metrics_and_measurements.readonly` | `daily_spo2` |
-| Skin temp (relative) | `daily-sleep-temperature-derivations` | `GET :reconcile` | `daily_sleep_temperature_derivations.date >= "{start}" AND daily_sleep_temperature_derivations.date <= "{end}"` | `dailySleepTemperatureDerivations` | `.health_metrics_and_measurements.readonly` | `daily_skin_temp` |
+| Daily RHR | `daily-resting-heart-rate` | `GET :reconcile` | `daily_resting_heart_rate.date >= "{start}" AND daily_resting_heart_rate.date < "{end+1d}"` | `dailyRestingHeartRate` | `.health_metrics_and_measurements.readonly` | `daily_rhr` |
+| Daily HRV | `daily-heart-rate-variability` | `GET :reconcile` | `daily_heart_rate_variability.date >= "{start}" AND daily_heart_rate_variability.date < "{end+1d}"` | `dailyHeartRateVariability` | `.health_metrics_and_measurements.readonly` | `daily_hrv` |
+| Respiratory rate | `daily-respiratory-rate` | `GET :reconcile` | `daily_respiratory_rate.date >= "{start}" AND daily_respiratory_rate.date < "{end+1d}"` | `dailyRespiratoryRate` | `.health_metrics_and_measurements.readonly` | `daily_respiratory_rate` |
+| SpO2 | `daily-oxygen-saturation` | `GET :reconcile` | `daily_oxygen_saturation.date >= "{start}" AND daily_oxygen_saturation.date < "{end+1d}"` | `dailyOxygenSaturation` | `.health_metrics_and_measurements.readonly` | `daily_spo2` |
+| Skin temp (relative) | `daily-sleep-temperature-derivations` | `GET :reconcile` | `daily_sleep_temperature_derivations.date >= "{start}" AND daily_sleep_temperature_derivations.date < "{end+1d}"` | `dailySleepTemperatureDerivations` | `.health_metrics_and_measurements.readonly` | `daily_skin_temp` |
 | Steps | `steps` | `POST :dailyRollUp` (`<= 14d` chunks) | `range: {start, end}`, `windowSizeDays: 1` | `steps` (`StepsRollupValue`) | `.activity_and_fitness.readonly` | `daily_activity` |
 | Active Zone Minutes | `active-zone-minutes` | `POST :dailyRollUp` (`<= 14d` chunks) | `range: {start, end}`, `windowSizeDays: 1` | `activeZoneMinutes` (`ActiveZoneMinutesRollupValue`) | `.activity_and_fitness.readonly` | `daily_activity` |
 | Workouts / Exercise | `exercise` | `GET :reconcile` (`pageSize=25`) | `exercise.interval.start_time >= "{utc_start}" AND exercise.interval.start_time < "{utc_end}"` | `exercise` | `.activity_and_fitness.readonly` | `workouts` |
@@ -524,7 +524,7 @@ Invocable via `uv run fitbit-air-sync` or `uv run python -m fitbit_air.google_he
    - Automatic refresh updates the token file when `expires_at` is past; `HTTP 400 {"error": "invalid_grant"}` raises `GoogleTokenExpiredError` mentioning 7-day Testing-mode expiry and `/auth/google/start`; missing token file raises `GoogleAuthRequiredError`.
 3. **`tests/test_google_health_sync.py`:**
    - **Additive migration:** Create a pre-Slice-4 DB using only original Slice 1 `DDL` + seeded rows, call `db.init_db(conn)` twice, verify existing rows survive and all new columns/tables/indexes exist.
-   - **Full fixture sync & API contract checks:** Assert captured mock requests use `sleep.interval.end_time` (never `start_time`), snake_case filter prefixes vs kebab-case paths, `POST :dailyRollUp` with `range.start`/`range.end`, and pagination across `heart_rate_page1.json` -> `heart_rate_page2.json`. Assert rows exist in `daily_sleep`, `daily_rhr`, `daily_hrv`, `workouts` (with exact `external_id`, `trimp`, `strain`), `sleep_stages`, `daily_respiratory_rate`, `daily_spo2`, `daily_skin_temp`, `daily_activity`, `hr_samples`, and `google_health_sync_state`.
+   - **Full fixture sync & API contract checks:** Assert captured mock requests use `sleep.interval.end_time` (never `start_time`), snake_case filter prefixes vs kebab-case paths, `POST :dailyRollUp` with `CivilDateTime` `range.start`/`range.end` (the strict mock returns 400 for a flat `Date`), and pagination across `heart_rate_page1.json` -> `heart_rate_page2.json`. Assert rows exist in `daily_sleep`, `daily_rhr`, `daily_hrv`, `workouts` (with exact `external_id`, `trimp`, `strain`), `sleep_stages`, `daily_respiratory_rate`, `daily_spo2`, `daily_skin_temp`, `daily_activity`, `hr_samples`, and `google_health_sync_state`.
    - **Idempotency:** Run `run_google_health_sync` twice for the same range -> identical row counts across every table (zero duplicate workouts or HR samples); modify a fixture value and re-sync -> existing row updates in place.
    - **Edge cases:** Main sleep beats nap; SpO2 gap does not fail sync; workout HR fallback & `activeDuration` work; `America/Chicago` timezone attribution works across UTC day boundaries; catch-up window uses `last_synced_date - 1d`; `--dry-run` leaves SQLite unmodified; `401` triggers one refresh + retry; `429` triggers retry without sleeping; partial `403` completes remaining types with `status="partial"`.
    - **CLI:** `fitbit-air-sync` exits `0` against mocked HTTP and exits `3` (non-zero) with clear re-auth instructions on `stderr` when tokens are missing or expired (`invalid_grant`).

@@ -111,7 +111,19 @@ def heart_rate_filter(start_utc: datetime, end_utc: datetime) -> str:
 
 
 def civil_date(d: date) -> dict[str, int]:
+    """``google.type.Date`` JSON (``{year, month, day}``)."""
     return {"year": d.year, "month": d.month, "day": d.day}
+
+
+def civil_date_time(d: date) -> dict[str, Any]:
+    """``CivilDateTime`` JSON at local midnight of ``d``.
+
+    ``:dailyRollUp`` ``range`` is a ``CivilTimeInterval`` whose ``start`` / ``end`` are
+    ``CivilDateTime`` (``{"date": Date, "time": TimeOfDay}``), not a flat ``Date``. See
+    https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints and the
+    ``:dailyRollUp`` example in https://developers.google.com/health/filters.
+    """
+    return {"date": civil_date(d), "time": {"hours": 0, "minutes": 0, "seconds": 0, "nanos": 0}}
 
 
 # --- Client -------------------------------------------------------------------------------------
@@ -256,8 +268,9 @@ class GoogleHealthClient:
             for _ in range(MAX_PAGES):
                 body: dict[str, Any] = {
                     "range": {
-                        "start": civil_date(chunk_start),
-                        "end": civil_date(chunk_end + timedelta(days=1)),  # closed-open
+                        # Closed-open CivilTimeInterval of CivilDateTime (see civil_date_time).
+                        "start": civil_date_time(chunk_start),
+                        "end": civil_date_time(chunk_end + timedelta(days=1)),
                     },
                     "windowSizeDays": 1,
                     "pageSize": ROLLUP_PAGE_SIZE,

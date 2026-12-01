@@ -28,6 +28,7 @@ from fitbit_air.google_health_client import (
 )
 from fitbit_air.migrations.google_health_schema import NEW_TABLES
 
+_MIDNIGHT = {"hours": 0, "minutes": 0, "seconds": 0, "nanos": 0}
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "google_health"
 START = date(2026, 3, 1)
 END = date(2026, 3, 8)
@@ -107,6 +108,7 @@ RIDE_HR_0306 = {
 
 _PHYSICAL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 _CIVIL_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CLAUSE_RE = re.compile(r'^(?P<field>[^\s<>=!]+)\s*(?P<op>>=|<=|!=|<|>|=)\s*"(?P<lit>[^"]*)"$')
 _DAILY_TYPES = (
     "daily-resting-heart-rate",
@@ -115,9 +117,9 @@ _DAILY_TYPES = (
     "daily-oxygen-saturation",
     "daily-sleep-temperature-derivations",
 )
-# data type -> {documented filter field: "physical" | "civil"}
+# data type -> {documented filter field: "physical" | "civil" | "date"}
 DOCUMENTED_FILTER_FIELDS: dict[str, dict[str, str]] = {
-    **{t: {f"{t.replace('-', '_')}.date": "civil"} for t in _DAILY_TYPES},
+    **{t: {f"{t.replace('-', '_')}.date": "date"} for t in _DAILY_TYPES},
     "sleep": {"sleep.interval.end_time": "physical", "sleep.interval.civil_end_time": "civil"},
     "exercise": {"exercise.interval.civil_start_time": "civil"},
     "heart-rate": {
@@ -155,11 +157,74 @@ def filter_grammar_error(data_type: str, filt: str) -> str | None:
     if lower["field"] != upper["field"]:
         return f"INVALID_DATA_POINT_FILTER: bounds on different fields in {filt!r}"
     kind = allowed[lower["field"]]
-    pattern = _PHYSICAL_RE if kind == "physical" else _CIVIL_RE
+    pattern = {"physical": _PHYSICAL_RE, "civil": _CIVIL_RE, "date": _DATE_RE}[kind]
     for m in matches:
         if not pattern.match(m["lit"]):
             return f"INVALID_DATA_POINT_FILTER: {m['lit']!r} is not a valid {kind} time literal"
+    try:
+        lo, hi = (_filter_instant(kind, m["lit"]) for m in matches)
+    except ValueError:
+        return f"INVALID_DATA_POINT_FILTER: unparseable bound in {filt!r}"
+    if not lo < hi:
+        return f"INVALID_DATA_POINT_FILTER: empty range, lower bound not < upper bound in {filt!r}"
     return None
+
+
+def _filter_instant(kind: str, lit: str) -> datetime:
+    if kind == "physical":
+        return datetime.fromisoformat(lit.replace("Z", "+00:00"))
+    return datetime.fromisoformat(lit if "T" in lit else f"{lit}T00:00:00")
+
+
+# --- Strict :dailyRollUp body (CivilTimeInterval of CivilDateTime) ----------------------------
+# https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints
+# https://developers.google.com/health/filters
+
+_TIME_OF_DAY_KEYS = {"hours", "minutes", "seconds", "nanos"}
+
+
+def _civil_date_time_value(value: Any) -> datetime | None:
+    """``CivilDateTime`` JSON -> naive datetime, or ``None`` if not that shape (e.g. a flat Date)."""
+    if not isinstance(value, dict) or set(value) - {"date", "time"} or not isinstance(value.get("date"), dict):
+        return None
+    d = value["date"]
+    if set(d) != {"year", "month", "day"} or not all(isinstance(d[k], int) for k in d):
+        return None
+    t = value.get("time", {})
+    if not isinstance(t, dict) or set(t) - _TIME_OF_DAY_KEYS or not all(isinstance(v, int) for v in t.values()):
+        return None
+    try:
+        return datetime(
+            d["year"], d["month"], d["day"], t.get("hours", 0), t.get("minutes", 0), t.get("seconds", 0),
+            t.get("nanos", 0) // 1000,
+        )
+    except ValueError:
+        return None
+
+
+def rollup_body_error(body: Any) -> str | None:
+    """Reason string if a ``:dailyRollUp`` body is not a valid closed-open CivilDateTime range."""
+    if not isinstance(body, dict) or not isinstance(body.get("range"), dict):
+        return "INVALID_ARGUMENT: missing range"
+    rng = body["range"]
+    bounds = {}
+    for key in ("start", "end"):
+        v = _civil_date_time_value(rng.get(key))
+        if v is None:
+            return f"INVALID_ARGUMENT: range.{key} must be a CivilDateTime {{date, time}}, got {rng.get(key)!r}"
+        bounds[key] = v
+    if not bounds["start"] < bounds["end"]:
+        return "INVALID_ARGUMENT: range.start must be before range.end"
+    if body.get("windowSizeDays") != 1:
+        return f"INVALID_ARGUMENT: windowSizeDays {body.get('windowSizeDays')!r}"
+    return None
+
+
+def _bad_request(reason: str) -> httpx.Response:
+    return httpx.Response(
+        400,
+        json={"error": {"code": 400, "message": f"Invalid request: {reason}.", "status": "INVALID_ARGUMENT"}},
+    )
 
 
 def _filter_400(reason: str) -> httpx.Response:
@@ -214,6 +279,15 @@ def _build_fixture_transport(
             reason = filter_grammar_error(data_type, filt)
             if reason is not None:
                 return _filter_400(reason)
+        # Likewise reject any :dailyRollUp body whose range is not a CivilDateTime interval.
+        if method == "dailyRollUp":
+            try:
+                rollup_body = json.loads(request.content or b"null")
+            except ValueError:
+                rollup_body = None
+            reason = rollup_body_error(rollup_body)
+            if reason is not None:
+                return _bad_request(reason)
 
         if data_type in ov:
             custom = ov[data_type]
@@ -361,8 +435,8 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
         body = json.loads(req.content)
         assert body == {
             "range": {
-                "start": {"year": 2026, "month": 3, "day": 1},
-                "end": {"year": 2026, "month": 3, "day": 9},
+                "start": {"date": {"year": 2026, "month": 3, "day": 1}, "time": _MIDNIGHT},
+                "end": {"date": {"year": 2026, "month": 3, "day": 9}, "time": _MIDNIGHT},
             },
             "windowSizeDays": 1,
             "pageSize": 14,
@@ -656,12 +730,12 @@ def test_rollup_chunks_windows_longer_than_14_days(tmp_path: Path, token_path: P
     assert len(captured) == 2
     b1, b2 = json.loads(captured[0].content), json.loads(captured[1].content)
     assert b1["range"] == {
-        "start": {"year": 2026, "month": 2, "day": 15},
-        "end": {"year": 2026, "month": 3, "day": 1},
+        "start": {"date": {"year": 2026, "month": 2, "day": 15}, "time": _MIDNIGHT},
+        "end": {"date": {"year": 2026, "month": 3, "day": 1}, "time": _MIDNIGHT},
     }
     assert b2["range"] == {
-        "start": {"year": 2026, "month": 3, "day": 1},
-        "end": {"year": 2026, "month": 3, "day": 7},
+        "start": {"date": {"year": 2026, "month": 3, "day": 1}, "time": _MIDNIGHT},
+        "end": {"date": {"year": 2026, "month": 3, "day": 7}, "time": _MIDNIGHT},
     }
 
 
@@ -1148,7 +1222,7 @@ def test_parse_azm_rollup_sums_already_weighted_zone_credits() -> None:
     """Google's zone sums are already 1x (fat burn) / 2x (cardio, peak) credits: no re-doubling."""
     points = [
         {
-            "civilStartTime": {"year": 2026, "month": 3, "day": 1},
+            "civilStartTime": {"date": {"year": 2026, "month": 3, "day": 1}, "time": _MIDNIGHT},
             "activeZoneMinutes": {
                 "sumInFatBurnHeartZone": "24",
                 "sumInCardioHeartZone": "18",
@@ -1290,6 +1364,23 @@ def test_filter_helpers_emit_documented_closed_open_grammar() -> None:
             'sleep.interval.end_time >= "2026-03-01T06:00:00Z" AND sleep.interval.civil_end_time < "2026-03-09"',
             "INVALID_DATA_POINT_FILTER",
         ),
+        # Daily `.date` fields take date-only literals.
+        (
+            "daily-resting-heart-rate",
+            'daily_resting_heart_rate.date >= "2026-03-01T00:00:00" AND daily_resting_heart_rate.date < "2026-03-09"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        # Empty / inverted ranges (lower must be < upper).
+        (
+            "daily-resting-heart-rate",
+            'daily_resting_heart_rate.date >= "2026-03-09" AND daily_resting_heart_rate.date < "2026-03-09"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
+        (
+            "heart-rate",
+            'heart_rate.sample_time.physical_time >= "2026-03-02T06:00:00Z" AND heart_rate.sample_time.physical_time < "2026-03-02T00:00:00-06:00"',
+            "INVALID_DATA_POINT_FILTER",
+        ),
     ],
 )
 def test_strict_mock_filter_validator_rejects_illegal_filters(data_type: str, filt: str, reason: str) -> None:
@@ -1324,3 +1415,91 @@ def test_strict_mock_returns_400_for_inclusive_daily_upper_bound(token_path: Pat
     assert "INVALID_DATA_POINT_FILTER_RESTRICTION_COMPARATOR" in str(exc.value)
     # Fixture was never served: exactly one reconcile call, rejected.
     assert sum("/dataPoints:reconcile" in str(r.url) for r in captured) == 1
+
+
+def test_strict_mock_returns_400_for_undocumented_exercise_start_time(token_path: Path) -> None:
+    from fitbit_air.google_health_client import GoogleHealthApiError, GoogleHealthClient
+
+    transport, captured = _build_fixture_transport()
+    bad = 'exercise.interval.start_time >= "2026-03-01T06:00:00Z" AND exercise.interval.start_time < "2026-03-09T05:00:00Z"'
+    with httpx.Client(transport=transport) as http:
+        client = GoogleHealthClient(http, token_path=token_path, sleep_fn=lambda _s: None)
+        with pytest.raises(GoogleHealthApiError) as exc:
+            client.reconcile("exercise", filter=bad, page_size=SESSION_PAGE_SIZE)
+    assert exc.value.status_code == 400
+    assert "unsupported field 'exercise.interval.start_time'" in str(exc.value)
+    assert len(captured) == 1
+
+
+# --- :dailyRollUp CivilDateTime contract ---------------------------------------------------
+
+
+def test_civil_date_time_helper_emits_official_shape() -> None:
+    from fitbit_air.google_health_client import civil_date_time
+
+    assert civil_date_time(date(2026, 12, 31)) == {
+        "date": {"year": 2026, "month": 12, "day": 31},
+        "time": {"hours": 0, "minutes": 0, "seconds": 0, "nanos": 0},
+    }
+
+
+@pytest.mark.parametrize(
+    "rng",
+    [
+        # Flat google.type.Date is not a CivilDateTime.
+        {"start": {"year": 2026, "month": 3, "day": 1}, "end": {"year": 2026, "month": 3, "day": 9}},
+        {"start": {"date": {"year": 2026, "month": 3, "day": 1}}, "end": {"year": 2026, "month": 3, "day": 9}},
+        # ISO strings / missing bounds / empty range.
+        {"start": "2026-03-01", "end": "2026-03-09"},
+        {"start": {"date": {"year": 2026, "month": 3, "day": 1}}},
+        {"start": {"date": {"year": 2026, "month": 3, "day": 9}}, "end": {"date": {"year": 2026, "month": 3, "day": 9}}},
+    ],
+)
+def test_strict_mock_rollup_validator_rejects_non_civil_date_time_ranges(rng: dict[str, Any]) -> None:
+    assert rollup_body_error({"range": rng, "windowSizeDays": 1}) is not None
+
+
+def test_strict_mock_rollup_validator_accepts_official_shape() -> None:
+    body = {
+        "range": {
+            # `time` is optional and defaults to midnight.
+            "start": {"date": {"year": 2026, "month": 3, "day": 1}},
+            "end": {"date": {"year": 2026, "month": 3, "day": 9}, "time": _MIDNIGHT},
+        },
+        "windowSizeDays": 1,
+    }
+    assert rollup_body_error(body) is None
+
+
+def test_strict_mock_returns_400_for_flat_date_rollup_range(token_path: Path) -> None:
+    from fitbit_air.google_health_client import GoogleHealthApiError, GoogleHealthClient
+
+    transport, captured = _build_fixture_transport(
+        overrides={"steps": lambda _req: pytest.fail("fixture must not be served for a flat Date range")}
+    )
+    flat = {
+        "range": {"start": {"year": 2026, "month": 3, "day": 1}, "end": {"year": 2026, "month": 3, "day": 9}},
+        "windowSizeDays": 1,
+        "pageSize": 14,
+    }
+    with httpx.Client(transport=transport) as http:
+        client = GoogleHealthClient(http, token_path=token_path, sleep_fn=lambda _s: None)
+        with pytest.raises(GoogleHealthApiError) as exc:
+            client._request("POST", client._url("steps", "dailyRollUp"), "steps", json_body=flat)
+    assert exc.value.status_code == 400
+    assert "CivilDateTime" in str(exc.value)
+    assert len(captured) == 1
+
+
+def test_rollup_parsers_read_official_civil_date_time() -> None:
+    nested = {"date": {"year": 2026, "month": 3, "day": 2}, "time": _MIDNIGHT}
+    assert ghsync.parse_steps_rollup([{"civilStartTime": nested, "steps": {"countSum": "7412"}}]) == {
+        "2026-03-02": 7412
+    }
+    # `time` omitted -> still the same civil date; flat Date accepted as a lenient fallback.
+    assert ghsync.parse_steps_rollup(
+        [{"civilStartTime": {"date": {"year": 2026, "month": 3, "day": 3}}, "steps": {"countSum": "1"}}]
+    ) == {"2026-03-03": 1}
+    assert ghsync.parse_steps_rollup(
+        [{"civilStartTime": {"year": 2026, "month": 3, "day": 4}, "steps": {"countSum": "2"}}]
+    ) == {"2026-03-04": 2}
