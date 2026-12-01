@@ -1,0 +1,12 @@
+{
+  "rollupDataPoints": [
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 1 }, "civilEndTime": { "year": 2026, "month": 3, "day": 2 }, "steps": { "countSum": "9037" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 2 }, "civilEndTime": { "year": 2026, "month": 3, "day": 3 }, "steps": { "countSum": "7412" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 3 }, "civilEndTime": { "year": 2026, "month": 3, "day": 4 }, "steps": { "countSum": "10285" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 4 }, "civilEndTime": { "year": 2026, "month": 3, "day": 5 }, "steps": { "countSum": "5120" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 5 }, "civilEndTime": { "year": 2026, "month": 3, "day": 6 }, "steps": { "countSum": "8890" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 6 }, "civilEndTime": { "year": 2026, "month": 3, "day": 7 }, "steps": { "countSum": "9640" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 7 }, "civilEndTime": { "year": 2026, "month": 3, "day": 8 }, "steps": { "countSum": "8150" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 8 }, "civilEndTime": { "year": 2026, "month": 3, "day": 9 }, "steps": { "countSum": "11850" } }
+  ]
+}

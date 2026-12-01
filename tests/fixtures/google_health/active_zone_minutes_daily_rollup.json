@@ -1,0 +1,12 @@
+{
+  "rollupDataPoints": [
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 1 }, "civilEndTime": { "year": 2026, "month": 3, "day": 2 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "24", "sumInCardioHeartZone": "18", "sumInPeakHeartZone": "6" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 2 }, "civilEndTime": { "year": 2026, "month": 3, "day": 3 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "19", "sumInCardioHeartZone": "12" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 3 }, "civilEndTime": { "year": 2026, "month": 3, "day": 4 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "30", "sumInCardioHeartZone": "22", "sumInPeakHeartZone": "10" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 4 }, "civilEndTime": { "year": 2026, "month": 3, "day": 5 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "14" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 5 }, "civilEndTime": { "year": 2026, "month": 3, "day": 6 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "26", "sumInCardioHeartZone": "15", "sumInPeakHeartZone": "4" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 6 }, "civilEndTime": { "year": 2026, "month": 3, "day": 7 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "22", "sumInCardioHeartZone": "28", "sumInPeakHeartZone": "8" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 7 }, "civilEndTime": { "year": 2026, "month": 3, "day": 8 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "20", "sumInCardioHeartZone": "10" } },
+    { "civilStartTime": { "year": 2026, "month": 3, "day": 8 }, "civilEndTime": { "year": 2026, "month": 3, "day": 9 }, "activeZoneMinutes": { "sumInFatBurnHeartZone": "35", "sumInCardioHeartZone": "38", "sumInPeakHeartZone": "14" } }
+  ]
+}

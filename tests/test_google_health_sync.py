@@ -1,0 +1,947 @@
+"""Offline tests for Slice 4 migration, Google Health v4 sync, CLI, and /today."""
+
+from __future__ import annotations
+
+import copy
+import json
+import sqlite3
+from contextlib import closing
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from fitbit_air import db, google_auth, scoring
+from fitbit_air import google_health_db as ghdb
+from fitbit_air import google_health_sync as ghsync
+from fitbit_air.api import app
+from fitbit_air.google_health_client import (
+    BASE_URL,
+    DAILY_PAGE_SIZE,
+    HEART_RATE_PAGE_SIZE,
+    SESSION_PAGE_SIZE,
+)
+from fitbit_air.migrations.slice_04_google_health import NEW_TABLES
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures" / "google_health"
+START = date(2026, 3, 1)
+END = date(2026, 3, 8)
+
+FIXTURE_FILES: dict[str, str] = {
+    "sleep": "sleep.json",
+    "daily-resting-heart-rate": "daily_resting_heart_rate.json",
+    "daily-heart-rate-variability": "daily_heart_rate_variability.json",
+    "daily-respiratory-rate": "daily_respiratory_rate.json",
+    "daily-oxygen-saturation": "daily_oxygen_saturation.json",
+    "daily-sleep-temperature-derivations": "daily_sleep_temperature_derivations.json",
+    "steps": "steps_daily_rollup.json",
+    "active-zone-minutes": "active_zone_minutes_daily_rollup.json",
+    "exercise": "exercise.json",
+}
+
+ALL_TABLES = (
+    "daily_sleep",
+    "sleep_stages",
+    "daily_rhr",
+    "daily_hrv",
+    "daily_respiratory_rate",
+    "daily_spo2",
+    "daily_skin_temp",
+    "daily_activity",
+    "hr_samples",
+    "workouts",
+    "google_health_sync_state",
+)
+
+
+def _load_fixtures() -> dict[str, Any]:
+    data = {k: json.loads((FIXTURES_DIR / fn).read_text(encoding="utf-8")) for k, fn in FIXTURE_FILES.items()}
+    data["heart-rate-p1"] = json.loads((FIXTURES_DIR / "heart_rate_page1.json").read_text(encoding="utf-8"))
+    data["heart-rate-p2"] = json.loads((FIXTURES_DIR / "heart_rate_page2.json").read_text(encoding="utf-8"))
+    return data
+
+
+def _write_valid_tokens(
+    token_path: Path, *, access_token: str = "ya29.valid-access", expires_delta: timedelta = timedelta(hours=1)
+) -> Path:
+    return google_auth.save_tokens(
+        token_path,
+        {
+            "access_token": access_token,
+            "refresh_token": "1//test-refresh",
+            "token_type": "Bearer",
+            "scope": " ".join(google_auth.DEFAULT_SCOPES),
+            "expires_at": (datetime.now(UTC) + expires_delta).isoformat(),
+            "obtained_at": datetime.now(UTC).isoformat(),
+        },
+    )
+
+
+def _build_fixture_transport(
+    fixtures: dict[str, Any] | None = None,
+    *,
+    overrides: dict[str, Any] | None = None,
+    token_handler=None,
+) -> tuple[httpx.MockTransport, list[httpx.Request]]:
+    """Serve committed Google Health v4 fixtures offline while recording every request."""
+    fx = copy.deepcopy(fixtures if fixtures is not None else _load_fixtures())
+    ov = overrides or {}
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        if str(request.url) == google_auth.TOKEN_URL:
+            if token_handler is not None:
+                return token_handler(request)
+            return httpx.Response(
+                200,
+                json={"access_token": "ya29.refreshed", "expires_in": 3600, "token_type": "Bearer"},
+            )
+
+        assert str(request.url).startswith(f"{BASE_URL}/v4/users/me/dataTypes/")
+        path = urlparse(str(request.url)).path
+        # /v4/users/me/dataTypes/{data_type}/dataPoints:{method}
+        tail = path.split("/dataTypes/", 1)[1]
+        data_type, _method = tail.split("/dataPoints:", 1)
+
+        if data_type in ov:
+            custom = ov[data_type]
+            return custom(request) if callable(custom) else custom
+
+        if data_type == "heart-rate":
+            params = parse_qs(urlparse(str(request.url)).query)
+            filt = params.get("filter", [""])[0]
+            page_token = params.get("pageToken", [None])[0]
+            # Fixtures hold 2026-03-08 America/Chicago samples ([2026-03-08T06:00:00Z, 2026-03-09T05:00:00Z)).
+            if 'physical_time >= "2026-03-08T06:00:00Z"' in filt:
+                if page_token == "hr-page-2":
+                    return httpx.Response(200, json=fx["heart-rate-p2"])
+                return httpx.Response(200, json=fx["heart-rate-p1"])
+            return httpx.Response(200, json={"dataPoints": []})
+
+        return httpx.Response(200, json=fx[data_type])
+
+    return httpx.MockTransport(handler), captured
+
+
+def _table_counts(db_path: Path) -> dict[str, int]:
+    with closing(db.get_connection(db_path)) as conn:
+        return {
+            table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in ALL_TABLES
+        }
+
+
+@pytest.fixture(autouse=True)
+def _oauth_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "test-client-secret")
+
+
+@pytest.fixture
+def token_path(tmp_path: Path) -> Path:
+    return _write_valid_tokens(tmp_path / "tokens" / "google_tokens.json")
+
+
+# --- 1. Additive migration on a pre-Slice-4 DB -------------------------------------------
+
+
+def test_additive_migration_preserves_slice_1_data_and_is_idempotent(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    # Build a strict pre-Slice-4 DB using only original Slice 1 DDL + rows.
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    with closing(conn):
+        conn.executescript(db.DDL)
+        db.upsert_sleep(conn, "2026-02-28", 470, 430, 480)
+        db.upsert_rhr(conn, "2026-02-28", 54.0)
+        db.upsert_hrv(conn, "2026-02-28", 65.0)
+        db.insert_workout(conn, "2026-02-28", "2026-02-28T07:00:00", 40.0, 155.0, 175.0, "running")
+        db.insert_workout(conn, "2026-02-28", "2026-02-28T17:00:00", 25.0, 115.0, 128.0, "walking")
+
+        pre_cols = {r[1] for r in conn.execute("PRAGMA table_info(workouts)").fetchall()}
+        assert not ({"external_id", "trimp", "strain"} & pre_cols)
+        pre_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        assert not (set(NEW_TABLES) & pre_tables)
+
+        # Upgrade twice via db.init_db (must be completely idempotent).
+        db.init_db(conn)
+        db.init_db(conn)
+
+        post_cols = {r[1] for r in conn.execute("PRAGMA table_info(workouts)").fetchall()}
+        assert {"external_id", "trimp", "strain"} <= post_cols
+        post_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        assert set(NEW_TABLES) <= post_tables
+        indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
+        assert {"idx_workouts_external_id", "idx_hr_samples_date"} <= indexes
+
+        # Pre-existing rows survived intact, including multiple NULL external_id workouts.
+        assert db.get_sleep(conn, "2026-02-28") == db.SleepRecord("2026-02-28", 470, 430, 480)
+        assert db.get_rhr(conn, "2026-02-28") == 54.0
+        assert db.get_hrv(conn, "2026-02-28") == 65.0
+        workouts = db.get_workouts(conn, "2026-02-28")
+        assert len(workouts) == 2
+        assert all(w.external_id is None and w.trimp is None and w.strain is None for w in workouts)
+
+
+# --- 2. Full fixture sync, API contract, and all 10 data types ---------------------------
+
+
+def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, token_path: Path) -> None:
+    db_path = tmp_path / "sync.db"
+    transport, captured = _build_fixture_transport()
+    with httpx.Client(transport=transport) as http:
+        result = ghsync.run_google_health_sync(
+            db_path,
+            start_date=START,
+            end_date=END,
+            token_path=token_path,
+            http_client=http,
+            sleep_fn=lambda _: None,
+        )
+
+    assert result.status == "ok"
+    assert result.warnings == []
+    assert len(result.workouts) == 3
+
+    # --- API contract checks on captured requests ---
+    assert all("api.fitbit.com" not in str(r.url) for r in captured)
+    assert all(r.headers["Authorization"] == "Bearer ya29.valid-access" for r in captured)
+
+    by_type: dict[str, list[httpx.Request]] = {}
+    for req in captured:
+        tail = urlparse(str(req.url)).path.split("/dataTypes/", 1)[1]
+        dt, _ = tail.split("/dataPoints:", 1)
+        by_type.setdefault(dt, []).append(req)
+
+    # Sleep MUST filter by sleep.interval.end_time (never start_time), pageSize=25.
+    assert len(by_type["sleep"]) == 1
+    sleep_q = parse_qs(urlparse(str(by_type["sleep"][0].url)).query)
+    assert by_type["sleep"][0].method == "GET"
+    assert sleep_q["pageSize"] == [str(SESSION_PAGE_SIZE)]
+    assert "sleep.interval.end_time >=" in sleep_q["filter"][0]
+    assert "sleep.interval.end_time <" in sleep_q["filter"][0]
+    assert "start_time" not in sleep_q["filter"][0]
+    # 2026-03-01 00:00 CST -> 06:00Z; 2026-03-09 00:00 CDT (after DST) -> 05:00Z.
+    assert '"2026-03-01T06:00:00Z"' in sleep_q["filter"][0]
+    assert '"2026-03-09T05:00:00Z"' in sleep_q["filter"][0]
+
+    # Daily vitals: kebab-case URL path, snake_case filter prefix, pageSize=1440.
+    for dt in ghsync.DAILY_VITAL_TYPES:
+        assert len(by_type[dt]) == 1
+        req = by_type[dt][0]
+        assert req.method == "GET"
+        assert f"/dataTypes/{dt}/dataPoints:reconcile" in str(req.url)
+        q = parse_qs(urlparse(str(req.url)).query)
+        prefix = dt.replace("-", "_")
+        assert q["pageSize"] == [str(DAILY_PAGE_SIZE)]
+        assert q["filter"] == [f'{prefix}.date >= "2026-03-01" AND {prefix}.date <= "2026-03-08"']
+
+    # Rollups: POST :dailyRollUp with closed-open CivilTimeInterval [03-01, 03-09) and no pageToken on p1.
+    for dt in ("steps", "active-zone-minutes"):
+        assert len(by_type[dt]) == 1
+        req = by_type[dt][0]
+        assert req.method == "POST"
+        assert f"/dataTypes/{dt}/dataPoints:dailyRollUp" in str(req.url)
+        body = json.loads(req.content)
+        assert body == {
+            "range": {
+                "start": {"year": 2026, "month": 3, "day": 1},
+                "end": {"year": 2026, "month": 3, "day": 9},
+            },
+            "windowSizeDays": 1,
+            "pageSize": 14,
+        }
+
+    # Exercise: GET :reconcile, pageSize=25, exercise.interval.start_time.
+    ex_q = parse_qs(urlparse(str(by_type["exercise"][0].url)).query)
+    assert ex_q["pageSize"] == [str(SESSION_PAGE_SIZE)]
+    assert "exercise.interval.start_time >=" in ex_q["filter"][0]
+
+    # Heart-rate: 1-day chunks (8 days) + page 2 via nextPageToken -> 9 total requests, pageSize=10000.
+    assert len(by_type["heart-rate"]) == 9
+    page2_reqs = [
+        r for r in by_type["heart-rate"] if parse_qs(urlparse(str(r.url)).query).get("pageToken") == ["hr-page-2"]
+    ]
+    assert len(page2_reqs) == 1
+    for r in by_type["heart-rate"]:
+        q = parse_qs(urlparse(str(r.url)).query)
+        assert q["pageSize"] == [str(HEART_RATE_PAGE_SIZE)]
+        assert "heart_rate.sample_time.physical_time >=" in q["filter"][0]
+
+    # --- Verify all 10 data types + sync state landed in SQLite ---
+    assert _table_counts(db_path) == {
+        "daily_sleep": 2,
+        "sleep_stages": 2,
+        "daily_rhr": 8,
+        "daily_hrv": 8,
+        "daily_respiratory_rate": 8,
+        "daily_spo2": 7,  # intentional gap on 2026-03-05
+        "daily_skin_temp": 8,
+        "daily_activity": 8,
+        "hr_samples": 12,
+        "workouts": 3,
+        "google_health_sync_state": 11,  # 10 types + "all"
+    }
+
+    with closing(db.get_connection(db_path)) as conn:
+        # Sleep: main sleep beat afternoon nap on 2026-03-08.
+        sleep = db.get_sleep(conn, "2026-03-08")
+        assert sleep == db.SleepRecord("2026-03-08", 460, 420, None)
+        stages = dict(conn.execute("SELECT * FROM sleep_stages WHERE date = '2026-03-08'").fetchone())
+        assert stages["external_id"] == "users/me/dataTypes/sleep/dataPoints/sleep-2026-03-08-main"
+        assert (stages["awake_min"], stages["light_min"], stages["deep_min"], stages["rem_min"]) == (40, 225, 90, 105)
+        assert (stages["to_fall_asleep_min"], stages["after_wake_up_min"]) == (12, 8)
+
+        # Daily vitals (including HRV deep-sleep RMSSD fallback on 2026-03-06 & SpO2 gap on 2026-03-05).
+        assert db.get_rhr(conn, "2026-03-08") == 55.0
+        assert db.get_hrv(conn, "2026-03-06") == 57.0
+        assert db.get_hrv(conn, "2026-03-08") == 69.0
+        rr = conn.execute("SELECT breaths_per_min FROM daily_respiratory_rate WHERE date = '2026-03-08'").fetchone()
+        assert rr[0] == pytest.approx(14.6)
+        assert conn.execute("SELECT 1 FROM daily_spo2 WHERE date = '2026-03-05'").fetchone() is None
+        spo2 = dict(conn.execute("SELECT * FROM daily_spo2 WHERE date = '2026-03-08'").fetchone())
+        assert (spo2["avg_pct"], spo2["lower_bound_pct"], spo2["upper_bound_pct"], spo2["stddev_pct"]) == (
+            97.2,
+            95.0,
+            99.0,
+            0.9,
+        )
+        temp = dict(conn.execute("SELECT * FROM daily_skin_temp WHERE date = '2026-03-08'").fetchone())
+        assert (temp["nightly_c"], temp["baseline_c"], temp["delta_c"], temp["relative_stddev_30d"]) == (
+            34.12,
+            33.95,
+            0.17,
+            0.23,
+        )
+
+        # Daily activity: steps + AZM (including omitted zero zones defaulting to 0).
+        act_01 = dict(conn.execute("SELECT * FROM daily_activity WHERE date = '2026-03-01'").fetchone())
+        assert act_01 == {
+            "date": "2026-03-01",
+            "steps": 9037,
+            "azm_total": 48,
+            "azm_fat_burn": 24,
+            "azm_cardio": 18,
+            "azm_peak": 6,
+        }
+        act_02 = dict(conn.execute("SELECT * FROM daily_activity WHERE date = '2026-03-02'").fetchone())
+        assert (act_02["steps"], act_02["azm_total"], act_02["azm_fat_burn"], act_02["azm_cardio"], act_02["azm_peak"]) == (
+            7412,
+            31,
+            19,
+            12,
+            0,
+        )
+        act_04 = dict(conn.execute("SELECT * FROM daily_activity WHERE date = '2026-03-04'").fetchone())
+        assert (act_04["azm_total"], act_04["azm_fat_burn"], act_04["azm_cardio"], act_04["azm_peak"]) == (
+            14,
+            14,
+            0,
+            0,
+        )
+
+        # HR samples: all 12 attributed to 2026-03-08 America/Chicago (even UTC 2026-03-09T00:05..04:30Z).
+        hr_dates = {r[0] for r in conn.execute("SELECT DISTINCT date FROM hr_samples").fetchall()}
+        assert hr_dates == {"2026-03-08"}
+
+        # Workouts & exact per-activity Banister TRIMP / Strain.
+        w_06 = db.get_workouts(conn, "2026-03-06")
+        assert len(w_06) == 1
+        expected_ride = scoring.score_strain([scoring.WorkoutLoadInput(40.0, 145.0)], rhr_bpm=59.0, max_hr_bpm=190.0)
+        assert w_06[0].external_id == "users/me/dataTypes/exercise/dataPoints/ex-2026-03-06-ride"
+        assert w_06[0].sport == "cycling"
+        assert (w_06[0].duration_min, w_06[0].avg_hr_bpm, w_06[0].max_hr_bpm) == (40.0, 145.0, 145.0)
+        assert (w_06[0].trimp, w_06[0].strain) == (expected_ride.total_trimp, expected_ride.value)
+
+        w_08 = db.get_workouts(conn, "2026-03-08")
+        assert len(w_08) == 2
+        run, walk = w_08[0], w_08[1]
+        assert run.external_id == "users/me/dataTypes/exercise/dataPoints/ex-2026-03-08-run"
+        assert run.start_time == "2026-03-08T08:00:00"
+        assert (run.sport, run.duration_min, run.avg_hr_bpm, run.max_hr_bpm) == ("running", 45.0, 163.0, 178.0)
+        assert (run.trimp, run.strain) == (107.04, 12.6)
+
+        assert walk.external_id == "users/me/dataTypes/exercise/dataPoints/ex-2026-03-08-walk"
+        assert walk.start_time == "2026-03-08T19:00:00"  # UTC 2026-03-09T00:00:00Z in CDT
+        assert (walk.sport, walk.duration_min, walk.avg_hr_bpm, walk.max_hr_bpm) == ("walking", 30.0, 109.0, 114.0)
+        assert (walk.trimp, walk.strain) == (16.55, 4.5)
+
+        state_all = ghdb.get_sync_state(conn, "all")
+        assert state_all is not None
+        assert state_all["last_status"] == "ok"
+        assert state_all["last_synced_date"] == "2026-03-08"
+
+
+# --- 3. Idempotency & in-place updates ---------------------------------------------------
+
+
+def test_resync_is_idempotent_and_updates_modified_values_in_place(tmp_path: Path, token_path: Path) -> None:
+    db_path = tmp_path / "idem.db"
+    fixtures = _load_fixtures()
+    transport, _ = _build_fixture_transport(fixtures)
+    with httpx.Client(transport=transport) as http:
+        ghsync.run_google_health_sync(db_path, start_date=START, end_date=END, token_path=token_path, http_client=http)
+        counts_first = _table_counts(db_path)
+        ghsync.run_google_health_sync(db_path, start_date=START, end_date=END, token_path=token_path, http_client=http)
+        counts_second = _table_counts(db_path)
+
+    assert counts_first == counts_second
+
+    # Modify upstream fixture values and re-sync -> row counts stay identical, values update in place.
+    modified = copy.deepcopy(fixtures)
+    modified["steps"]["rollupDataPoints"][-1]["steps"]["countSum"] = "12345"
+    modified["daily-resting-heart-rate"]["dataPoints"][-1]["dailyRestingHeartRate"]["beatsPerMinute"] = "52"
+    modified["exercise"]["dataPoints"][1]["exercise"]["activeDuration"] = "3000s"  # 50 min instead of 45
+    transport2, _ = _build_fixture_transport(modified)
+    with httpx.Client(transport=transport2) as http:
+        ghsync.run_google_health_sync(db_path, start_date=START, end_date=END, token_path=token_path, http_client=http)
+
+    assert _table_counts(db_path) == counts_first
+    with closing(db.get_connection(db_path)) as conn:
+        assert conn.execute("SELECT steps FROM daily_activity WHERE date = '2026-03-08'").fetchone()[0] == 12345
+        assert db.get_rhr(conn, "2026-03-08") == 52.0
+        run = [w for w in db.get_workouts(conn, "2026-03-08") if w.sport == "running"][0]
+        expected = scoring.score_strain([scoring.WorkoutLoadInput(50.0, 163.0)], rhr_bpm=52.0, max_hr_bpm=190.0)
+        assert run.duration_min == 50.0
+        assert (run.trimp, run.strain) == (expected.total_trimp, expected.value)
+
+
+# --- 4. Edge cases -----------------------------------------------------------------------
+
+
+def test_sleep_selection_main_beats_nap_in_any_order_and_tiebreaks() -> None:
+    fx = _load_fixtures()["sleep"]["dataPoints"]
+    # Reversed order (nap before main) still chooses main sleep.
+    selected = ghsync.select_primary_sleep(list(reversed(fx)))
+    assert selected["2026-03-08"].external_id.endswith("sleep-2026-03-08-main")
+    assert selected["2026-03-08"].time_asleep_min == 420
+
+    # When neither session has mainSleep=true, longest minutesAsleep wins.
+    two_naps = [
+        {
+            "dataPointName": "nap-short",
+            "sleep": {
+                "interval": {"startTime": "2026-03-08T19:00:00Z", "endTime": "2026-03-08T19:30:00Z"},
+                "metadata": {"mainSleep": False},
+                "summary": {"minutesInSleepPeriod": "30", "minutesAsleep": "25"},
+            },
+        },
+        {
+            "dataPointName": "nap-long",
+            "sleep": {
+                "interval": {"startTime": "2026-03-08T15:00:00Z", "endTime": "2026-03-08T16:15:00Z"},
+                "metadata": {"mainSleep": False},
+                "summary": {"minutesInSleepPeriod": "75", "minutesAsleep": "65"},
+            },
+        },
+    ]
+    assert ghsync.select_primary_sleep(two_naps)["2026-03-08"].external_id == "nap-long"
+
+
+def test_workout_crossing_midnight_extends_hr_fetch_and_subsecond_hr_bounds(
+    tmp_path: Path, token_path: Path
+) -> None:
+    # Workout starts 2026-03-08 23:40 CDT (2026-03-09T04:40:00Z) and ends 2026-03-09 00:10 CDT (05:10:00Z).
+    midnight_ex = {
+        "dataPoints": [
+            {
+                "dataPointName": "users/me/dataTypes/exercise/dataPoints/ex-midnight",
+                "exercise": {
+                    "interval": {
+                        "startTime": "2026-03-09T04:40:00Z",
+                        "endTime": "2026-03-09T05:10:00Z",
+                    },
+                    "exerciseType": "OTHER",
+                    "displayName": "Rowing",
+                },
+            }
+        ]
+    }
+    hr_after_midnight = {
+        "dataPoints": [
+            {
+                "heartRate": {
+                    "sampleTime": {"physicalTime": "2026-03-09T04:40:00.500Z"},
+                    "beatsPerMinute": "140",
+                }
+            },
+            {
+                "heartRate": {
+                    "sampleTime": {"physicalTime": "2026-03-09T05:05:00Z"},
+                    "beatsPerMinute": "150",
+                }
+            },
+            {
+                # 0.5s AFTER workout end -> must be excluded despite '.' < 'Z' in ASCII!
+                "heartRate": {
+                    "sampleTime": {"physicalTime": "2026-03-09T05:10:00.500Z"},
+                    "beatsPerMinute": "200",
+                }
+            },
+        ]
+    }
+
+    def hr_override(req: httpx.Request) -> httpx.Response:
+        filt = parse_qs(urlparse(str(req.url)).query)["filter"][0]
+        if "2026-03-09T05:00:00Z" in filt and "2026-03-09T05:10:01Z" in filt:
+            return httpx.Response(200, json=hr_after_midnight)
+        return httpx.Response(200, json={"dataPoints": []})
+
+    transport, captured = _build_fixture_transport(
+        overrides={
+            "exercise": httpx.Response(200, json=midnight_ex),
+            "heart-rate": hr_override,
+        }
+    )
+    db_path = tmp_path / "midnight.db"
+    with httpx.Client(transport=transport) as http:
+        ghsync.run_google_health_sync(
+            db_path,
+            start_date=END,
+            end_date=END,
+            data_types=("exercise", "heart-rate"),
+            token_path=token_path,
+            http_client=http,
+        )
+
+    hr_reqs = [r for r in captured if "/dataTypes/heart-rate/" in str(r.url)]
+    assert len(hr_reqs) == 2  # day chunk + post-midnight extension chunk
+    with closing(db.get_connection(db_path)) as conn:
+        workouts = db.get_workouts(conn, "2026-03-08")
+        assert len(workouts) == 1
+        assert workouts[0].sport == "rowing"
+        assert workouts[0].avg_hr_bpm == 145.0  # mean(140, 150); 200 at 05:10:00.500Z excluded
+        assert workouts[0].max_hr_bpm == 150.0
+
+
+def test_rollup_chunks_windows_longer_than_14_days(tmp_path: Path, token_path: Path) -> None:
+    transport, captured = _build_fixture_transport(
+        overrides={"steps": httpx.Response(200, json={"rollupDataPoints": []})}
+    )
+    with httpx.Client(transport=transport) as http:
+        ghsync.run_google_health_sync(
+            tmp_path / "chunk.db",
+            start_date=date(2026, 2, 15),
+            end_date=date(2026, 3, 6),  # 20 inclusive days -> 14d + 6d
+            data_types=("steps",),
+            token_path=token_path,
+            http_client=http,
+        )
+
+    assert len(captured) == 2
+    b1, b2 = json.loads(captured[0].content), json.loads(captured[1].content)
+    assert b1["range"] == {
+        "start": {"year": 2026, "month": 2, "day": 15},
+        "end": {"year": 2026, "month": 3, "day": 1},
+    }
+    assert b2["range"] == {
+        "start": {"year": 2026, "month": 3, "day": 1},
+        "end": {"year": 2026, "month": 3, "day": 7},
+    }
+
+
+def test_default_initial_14d_window_and_catchup_overlap(tmp_path: Path, token_path: Path) -> None:
+    db_path = tmp_path / "window.db"
+    transport, _ = _build_fixture_transport()
+    with httpx.Client(transport=transport) as http:
+        first = ghsync.run_google_health_sync(
+            db_path,
+            end_date=date(2026, 3, 8),
+            data_types=("daily-resting-heart-rate",),
+            token_path=token_path,
+            http_client=http,
+        )
+        assert (first.start_date, first.end_date) == (date(2026, 2, 23), date(2026, 3, 8))  # 14 inclusive days
+
+        # Second run without start_date starts at last_synced_date - 1d (2026-03-07).
+        second = ghsync.run_google_health_sync(
+            db_path,
+            end_date=date(2026, 3, 10),
+            data_types=("daily-resting-heart-rate",),
+            token_path=token_path,
+            http_client=http,
+        )
+        assert (second.start_date, second.end_date) == (date(2026, 3, 7), date(2026, 3, 10))
+
+
+def test_dry_run_leaves_sqlite_unmodified_and_computes_workouts(tmp_path: Path, token_path: Path) -> None:
+    # 1) Non-existent DB file is never created on dry run.
+    absent_db = tmp_path / "never_created.db"
+    transport, _ = _build_fixture_transport()
+    with httpx.Client(transport=transport) as http:
+        res = ghsync.run_google_health_sync(
+            absent_db,
+            start_date=START,
+            end_date=END,
+            dry_run=True,
+            token_path=token_path,
+            http_client=http,
+        )
+    assert not absent_db.exists()
+    assert res.dry_run is True
+    assert len(res.workouts) == 3
+    assert all(s.written == 0 for s in res.data_types.values())
+    walk = [w for w in res.workouts if w.sport == "walking"][0]
+    assert (walk.avg_hr_bpm, walk.max_hr_bpm, walk.strain) == (109.0, 114.0, 4.5)
+
+    # 2) Existing DB has zero rows added or sync state mutated.
+    existing_db = tmp_path / "existing.db"
+    with closing(db.get_connection(existing_db)):
+        pass
+    before = _table_counts(existing_db)
+    with httpx.Client(transport=transport) as http:
+        ghsync.run_google_health_sync(
+            existing_db,
+            start_date=START,
+            end_date=END,
+            dry_run=True,
+            token_path=token_path,
+            http_client=http,
+        )
+    assert _table_counts(existing_db) == before
+
+
+def test_401_triggers_single_refresh_and_retry_then_fails_on_second_401(
+    tmp_path: Path, token_path: Path
+) -> None:
+    calls = {"rhr": 0, "token": 0}
+
+    def rhr_override(req: httpx.Request) -> httpx.Response:
+        calls["rhr"] += 1
+        if calls["rhr"] == 1:
+            assert req.headers["Authorization"] == "Bearer ya29.valid-access"
+            return httpx.Response(401, json={"error": {"status": "UNAUTHENTICATED"}})
+        assert req.headers["Authorization"] == "Bearer ya29.fresh-after-401"
+        return httpx.Response(200, json=_load_fixtures()["daily-resting-heart-rate"])
+
+    def token_handler(_req: httpx.Request) -> httpx.Response:
+        calls["token"] += 1
+        return httpx.Response(200, json={"access_token": "ya29.fresh-after-401", "expires_in": 3600})
+
+    transport, _ = _build_fixture_transport(
+        overrides={"daily-resting-heart-rate": rhr_override},
+        token_handler=token_handler,
+    )
+    with httpx.Client(transport=transport) as http:
+        res = ghsync.run_google_health_sync(
+            tmp_path / "r401.db",
+            start_date=START,
+            end_date=END,
+            data_types=("daily-resting-heart-rate",),
+            token_path=token_path,
+            http_client=http,
+        )
+    assert res.status == "ok"
+    assert calls == {"rhr": 2, "token": 1}
+
+    # Persistent 401 even after refresh raises GoogleTokenExpiredError.
+    always_401, _ = _build_fixture_transport(
+        overrides={"daily-resting-heart-rate": httpx.Response(401, json={"error": {"status": "UNAUTHENTICATED"}})},
+        token_handler=token_handler,
+    )
+    with httpx.Client(transport=always_401) as http:
+        with pytest.raises(google_auth.GoogleTokenExpiredError):
+            ghsync.run_google_health_sync(
+                tmp_path / "r401_fail.db",
+                start_date=START,
+                end_date=END,
+                data_types=("daily-resting-heart-rate",),
+                token_path=token_path,
+                http_client=http,
+            )
+
+
+def test_429_retries_with_injectable_sleep_without_waiting(tmp_path: Path, token_path: Path) -> None:
+    attempts = 0
+    sleeps: list[float] = []
+
+    def rhr_override(_req: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "2"}, json={"error": {"status": "RESOURCE_EXHAUSTED"}})
+        if attempts == 2:
+            return httpx.Response(503, json={"error": {"status": "UNAVAILABLE"}})
+        return httpx.Response(200, json=_load_fixtures()["daily-resting-heart-rate"])
+
+    transport, _ = _build_fixture_transport(overrides={"daily-resting-heart-rate": rhr_override})
+    with httpx.Client(transport=transport) as http:
+        res = ghsync.run_google_health_sync(
+            tmp_path / "retry.db",
+            start_date=START,
+            end_date=END,
+            data_types=("daily-resting-heart-rate",),
+            token_path=token_path,
+            http_client=http,
+            sleep_fn=sleeps.append,
+        )
+    assert res.status == "ok"
+    assert attempts == 3
+    assert len(sleeps) == 2
+    assert sleeps[0] == 2.0  # honored Retry-After
+    assert sleeps[1] >= 2.0  # exponential backoff on 2nd retry
+
+
+def test_partial_403_syncs_remaining_types_and_all_403_raises_auth_error(
+    tmp_path: Path, token_path: Path
+) -> None:
+    forbidden = httpx.Response(403, json={"error": {"status": "PERMISSION_DENIED"}})
+    transport, _ = _build_fixture_transport(overrides={"sleep": forbidden})
+    db_path = tmp_path / "partial.db"
+    with httpx.Client(transport=transport) as http:
+        res = ghsync.run_google_health_sync(
+            db_path,
+            start_date=START,
+            end_date=END,
+            token_path=token_path,
+            http_client=http,
+        )
+    assert res.status == "partial"
+    assert res.data_types["sleep"].status == "forbidden"
+    assert res.data_types["daily-resting-heart-rate"].status == "ok"
+    assert any("sleep" in w for w in res.warnings)
+    with closing(db.get_connection(db_path)) as conn:
+        assert ghdb.get_sync_state(conn, "sleep")["last_status"] == "forbidden"
+        assert ghdb.get_sync_state(conn, "all")["last_status"] == "partial"
+        assert db.get_rhr(conn, "2026-03-08") == 55.0
+
+    # If every requested data type returns 403, raise GoogleAuthError.
+    all_forbidden, _ = _build_fixture_transport(
+        overrides={dt: forbidden for dt in ("sleep", "daily-resting-heart-rate")}
+    )
+    with httpx.Client(transport=all_forbidden) as http:
+        with pytest.raises(google_auth.GoogleAuthError):
+            ghsync.run_google_health_sync(
+                tmp_path / "all403.db",
+                start_date=START,
+                end_date=END,
+                data_types=("sleep", "daily-resting-heart-rate"),
+                token_path=token_path,
+                http_client=http,
+            )
+
+
+def test_steps_and_azm_upserts_preserve_each_other(tmp_path: Path) -> None:
+    with closing(db.get_connection(tmp_path / "act.db")) as conn:
+        ghdb.upsert_daily_steps(conn, "2026-03-08", 11000)
+        ghdb.upsert_daily_azm(conn, "2026-03-08", total=50, fat_burn=20, cardio=20, peak=10)
+        ghdb.upsert_daily_steps(conn, "2026-03-08", 11850)
+        row = dict(conn.execute("SELECT * FROM daily_activity WHERE date = '2026-03-08'").fetchone())
+    assert row == {
+        "date": "2026-03-08",
+        "steps": 11850,
+        "azm_total": 50,
+        "azm_fat_burn": 20,
+        "azm_cardio": 20,
+        "azm_peak": 10,
+    }
+
+
+def test_workout_without_any_hr_is_skipped_with_warning(tmp_path: Path, token_path: Path) -> None:
+    no_hr_ex = {
+        "dataPoints": [
+            {
+                "dataPointName": "users/me/dataTypes/exercise/dataPoints/no-hr",
+                "exercise": {
+                    "interval": {"startTime": "2026-03-08T15:00:00Z", "endTime": "2026-03-08T15:30:00Z"},
+                    "exerciseType": "YOGA",
+                },
+            }
+        ]
+    }
+    transport, _ = _build_fixture_transport(
+        overrides={
+            "exercise": httpx.Response(200, json=no_hr_ex),
+            "heart-rate": httpx.Response(200, json={"dataPoints": []}),
+        }
+    )
+    with httpx.Client(transport=transport) as http:
+        res = ghsync.run_google_health_sync(
+            tmp_path / "nohr.db",
+            start_date=END,
+            end_date=END,
+            data_types=("exercise", "heart-rate"),
+            token_path=token_path,
+            http_client=http,
+        )
+    assert res.workouts == []
+    assert any("no-hr" in w for w in res.warnings)
+
+
+# --- 5. CLI (`fitbit-air-sync`) ----------------------------------------------------------
+
+
+def test_cli_exits_0_against_mocked_http(
+    tmp_path: Path, token_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = tmp_path / "cli.db"
+    transport, _ = _build_fixture_transport()
+    with httpx.Client(transport=transport) as http:
+        rc = ghsync.main(
+            [
+                "--db",
+                str(db_path),
+                "--from",
+                "2026-03-01",
+                "--to",
+                "2026-03-08",
+                "--token-path",
+                str(token_path),
+            ],
+            http_client=http,
+            sleep_fn=lambda _: None,
+        )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "status=ok" in captured.out
+    assert "workouts imported: 3" in captured.out
+    assert captured.err == ""
+
+
+def test_cli_exits_3_on_missing_tokens_and_invalid_grant(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Missing token file -> exit 3 with /auth/google/start instructions on stderr.
+    rc_missing = ghsync.main(
+        [
+            "--db",
+            str(tmp_path / "cli_missing.db"),
+            "--from",
+            "2026-03-08",
+            "--to",
+            "2026-03-08",
+            "--token-path",
+            str(tmp_path / "missing.json"),
+        ]
+    )
+    err_missing = capsys.readouterr().err
+    assert rc_missing == 3
+    assert "/auth/google/start" in err_missing
+
+    # Expired token returning invalid_grant -> exit 3 with 7-day Testing-mode message on stderr.
+    expired_path = _write_valid_tokens(tmp_path / "expired.json", expires_delta=timedelta(days=-8))
+    transport, _ = _build_fixture_transport(
+        token_handler=lambda _req: httpx.Response(
+            400,
+            json={"error": "invalid_grant", "error_description": "Token has been expired or revoked."},
+        )
+    )
+    with httpx.Client(transport=transport) as http:
+        rc_expired = ghsync.main(
+            [
+                "--db",
+                str(tmp_path / "cli_expired.db"),
+                "--from",
+                "2026-03-08",
+                "--to",
+                "2026-03-08",
+                "--token-path",
+                str(expired_path),
+            ],
+            http_client=http,
+        )
+    err_expired = capsys.readouterr().err
+    assert rc_expired == 3
+    assert "7 days" in err_expired
+    assert "/auth/google/start" in err_expired
+
+
+def test_cli_exits_2_on_bad_date_range_and_1_on_api_error(
+    tmp_path: Path, token_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        ghsync.main(["--from", "2026-03-09", "--to", "2026-03-08"])
+    assert exc_info.value.code == 2
+
+    transport, _ = _build_fixture_transport(
+        overrides={"daily-resting-heart-rate": httpx.Response(500, json={"error": {"message": "boom"}})}
+    )
+    with httpx.Client(transport=transport) as http:
+        rc = ghsync.main(
+            [
+                "--db",
+                str(tmp_path / "cli_500.db"),
+                "--from",
+                "2026-03-08",
+                "--to",
+                "2026-03-08",
+                "--token-path",
+                str(token_path),
+            ],
+            http_client=http,
+            sleep_fn=lambda _: None,
+        )
+    assert rc == 1
+    assert "sync failed" in capsys.readouterr().err
+
+
+# --- 6. End-to-end GET /today?date=2026-03-08 score change (AC-10) -----------------------
+
+
+def test_today_endpoint_transitions_from_empty_to_hand_verified_scores(
+    tmp_path: Path, token_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "e2e.db"
+    monkeypatch.setenv("FITBIT_AIR_DB", str(db_path))
+    api_client = TestClient(app)
+
+    # Before sync: empty DB -> sleep/recovery missing, strain 0.0, top-level schema intact.
+    before = api_client.get("/today", params={"date": "2026-03-08"})
+    assert before.status_code == 200
+    before_body = before.json()
+    assert set(before_body.keys()) == {"date", "recovery", "strain", "sleep", "acwr"}
+    assert before_body["sleep"]["status"] == "missing_data"
+    assert before_body["recovery"]["status"] == "missing_data"
+    assert before_body["strain"] == {"value": 0.0, "total_trimp": 0.0, "status": "ok", "detail": None}
+    assert before_body["acwr"]["status"] == "insufficient_baseline"
+
+    # Run fixture sync (2026-03-01 .. 2026-03-08).
+    transport, _ = _build_fixture_transport()
+    with httpx.Client(transport=transport) as http:
+        sync_res = ghsync.run_google_health_sync(
+            db_path,
+            start_date=START,
+            end_date=END,
+            token_path=token_path,
+            http_client=http,
+            sleep_fn=lambda _: None,
+        )
+    assert sync_res.status == "ok"
+
+    # Hand-verified expected values via pure scoring.py:
+    # Sleep: 420/480 = 0.875, eff = 420/460 -> 70*0.875 + 30*(420/460) = 88.6413 -> 89
+    expected_sleep = scoring.score_sleep(460, 420, 480)
+    assert expected_sleep.value == 89
+    # Strain: 45m @ 163 bpm + 30m @ 109 bpm with rhr=55, max_hr=190 -> 123.60 TRIMP -> 13.3
+    expected_strain = scoring.score_strain(
+        [scoring.WorkoutLoadInput(45.0, 163.0), scoring.WorkoutLoadInput(30.0, 109.0)],
+        rhr_bpm=55.0,
+        max_hr_bpm=190.0,
+    )
+    assert (expected_strain.value, expected_strain.total_trimp) == (13.3, 123.6)
+    # Recovery: HRV baseline [60,63,54,66,51,57,69] (mean=60, sd=6 -> z=+1.5 -> sub=80);
+    #           RHR baseline [58,56,60,57,61,59,55] (mean=58, sd=2 -> z=+1.5 -> sub=80);
+    #           Sleep=89 -> 0.5*80 + 0.25*80 + 0.25*89 = 82.25 -> 82 (green).
+    expected_recovery = scoring.score_recovery(
+        hrv_today=69.0,
+        rhr_today=55.0,
+        sleep_score=89,
+        hrv_baseline=[60.0, 63.0, 54.0, 66.0, 51.0, 57.0, 69.0],
+        rhr_baseline=[58.0, 56.0, 60.0, 57.0, 61.0, 59.0, 55.0],
+    )
+    assert (expected_recovery.value, expected_recovery.zone) == (82, "green")
+
+    after = api_client.get("/today", params={"date": "2026-03-08"})
+    assert after.status_code == 200
+    after_body = after.json()
+    assert set(after_body.keys()) == {"date", "recovery", "strain", "sleep", "acwr"}
+    assert after_body["date"] == "2026-03-08"
+    assert after_body["sleep"] == {"value": 89, "status": "ok", "detail": None}
+    assert after_body["strain"] == {"value": 13.3, "total_trimp": 123.6, "status": "ok", "detail": None}
+    assert after_body["recovery"] == {"value": 82, "zone": "green", "status": "ok", "detail": None}
+    assert after_body["acwr"]["status"] == "insufficient_baseline"
