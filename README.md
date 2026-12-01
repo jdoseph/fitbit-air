@@ -195,3 +195,58 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/status   # jobs + l
   ./scripts/uninstall-launchagent.sh
   tailscale serve reset
   ```
+
+## Journal (Slice 7)
+
+A daily habit journal for 10 built-in habits (Alcohol, Late Caffeine, Late Meal, Screens Before Bed,
+Magnesium, Melatonin, Reading Before Bed, Stretching / Mobility, High Stress Day, Travel). For each
+habit and day you answer **Yes**, **No**, or leave it **Not logged** (skipped days are ignored, never
+counted as No). Days are calendar days in `America/Chicago`.
+
+### 1. Seed sample journal data
+
+```bash
+uv run fitbit-air-seed
+```
+
+This fills 60 days ending today in `America/Chicago` plus sample habit check-ins, so impacts show up
+right away. Re-running it replaces the sample check-ins with the same ones.
+
+### 2. Try it with `curl`
+
+```bash
+TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+
+# List the 10 built-in habits
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal/tags
+
+# Today's check-in (add ?date=YYYY-MM-DD for a past day)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal
+curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8000/journal?date=2026-03-01'
+
+# Log Yes (true), No (false), or clear (null) for one or more habits.
+# Habits you leave out are not changed; "date" is optional (defaults to today).
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"date": "2026-03-01", "entries": [{"tag_slug": "alcohol", "value": true}, {"tag_slug": "magnesium", "value": false}, {"tag_slug": "late_meal", "value": null}]}' \
+  http://127.0.0.1:8000/journal
+
+# Recovery and Sleep associations for every habit
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal/impact
+```
+
+### 3. Use the Journal tab on iPhone
+
+1. After this change is merged, download the updated unsigned `FitbitAir.ipa` from the **iOS** GitHub
+   Actions run and re-sideload it (same steps as [Sideload & weekly re-signing](#3-sideload--weekly-re-signing-with-sideloadly-free-apple-id)).
+2. Open the **Journal** tab at the bottom of the app (next to **Today**).
+3. **Check-in:** tap **Yes** or **No** for each habit. Tap the highlighted answer again to clear it
+   back to "Not logged". Use `<` / `>` to check or edit past days (you can't go past today), and
+   **Today** to jump back.
+4. **Impact:** shows which habits are associated with higher or lower Recovery and Sleep scores. It
+   compares your average score on days you logged **Yes** with days you logged **No**.
+
+**The 5/5 rule:** a habit only shows a number for a score once it has at least **5 Yes days and 5 No
+days** with that score available. Until then it is listed under **Not Enough Data Yet** with its
+progress (for example `4/5 yes · 6/5 no`). Recovery and Sleep are counted separately, and only days
+that have a score count. These are associations on days you logged a habit, not proof of cause and
+effect.
