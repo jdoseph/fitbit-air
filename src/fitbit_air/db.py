@@ -238,10 +238,15 @@ def _workout(row: sqlite3.Row) -> WorkoutRecord:
         avg_hr_bpm=float(row["avg_hr_bpm"]),
         max_hr_bpm=float(row["max_hr_bpm"]),
         sport=row["sport"],
+        external_id=row["external_id"],
+        trimp=None if row["trimp"] is None else float(row["trimp"]),
+        strain=None if row["strain"] is None else float(row["strain"]),
     )
 
 
-_WORKOUT_COLS = "id, date, start_time, duration_min, avg_hr_bpm, max_hr_bpm, sport"
+_WORKOUT_COLS = (
+    "id, date, start_time, duration_min, avg_hr_bpm, max_hr_bpm, sport, external_id, trimp, strain"
+)
 
 
 def get_workouts(conn: sqlite3.Connection, day: DateLike) -> list[WorkoutRecord]:

@@ -1,0 +1,12 @@
+{
+  "dataPoints": [
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-01", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 1 }, "nightlyTemperatureCelsius": 33.90, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.22 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-02", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 2 }, "nightlyTemperatureCelsius": 33.98, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.22 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-03", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 3 }, "nightlyTemperatureCelsius": 34.05, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.23 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-04", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 4 }, "nightlyTemperatureCelsius": 33.92, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.22 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-05", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 5 }, "nightlyTemperatureCelsius": 34.20, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.24 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-06", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 6 }, "nightlyTemperatureCelsius": 33.88, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.23 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-07", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 7 }, "nightlyTemperatureCelsius": 33.97, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.23 } },
+    { "dataPointName": "users/me/dataTypes/daily-sleep-temperature-derivations/dataPoints/2026-03-08", "dailySleepTemperatureDerivations": { "date": { "year": 2026, "month": 3, "day": 8 }, "nightlyTemperatureCelsius": 34.12, "baselineTemperatureCelsius": 33.95, "relativeNightlyStddev30dCelsius": 0.23 } }
+  ]
+}

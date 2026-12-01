@@ -1,0 +1,58 @@
+{
+  "cards": [
+    {
+      "id": 5,
+      "card_type": "budget_paused",
+      "title": "coach paused: budget reached",
+      "body": "Monthly coach budget cap ($5.00 USD for 2026-03, America/Chicago) reached ($5.00 spent). coach paused: budget reached — resumes on the 1st of next month (America/Chicago).",
+      "question": null,
+      "target_date": "2026-03-01",
+      "created_at": "2026-03-01T15:00:00Z"
+    },
+    {
+      "id": 4,
+      "card_type": "qa",
+      "title": "Coach Answer",
+      "body": "(fake coach) For 2026-03-01: you asked \"Should I run intervals today?\". Keep today's effort matched to your recovery and respect any active constraints.",
+      "question": "Should I run intervals today?",
+      "target_date": "2026-03-01",
+      "created_at": "2026-03-01T14:00:00Z"
+    },
+    {
+      "id": 3,
+      "card_type": "plan_change",
+      "title": "Adjusted plan — 2026-03-01",
+      "body": "(fake coach) Swap intensity for 30-40 min easy Zone 2 work for the next 3 days, then reassess recovery.",
+      "question": null,
+      "target_date": "2026-03-01",
+      "created_at": "2026-03-01T13:15:00Z"
+    },
+    {
+      "id": 2,
+      "card_type": "qa",
+      "title": "Coach Answer",
+      "body": "(fake coach) For 2026-03-01: you asked \"Adjust my plan for a sore knee\". Keep today's effort matched to your recovery and respect any active constraints.",
+      "question": "Adjust my plan for a sore knee",
+      "target_date": "2026-03-01",
+      "created_at": "2026-03-01T13:15:00Z"
+    },
+    {
+      "id": 1,
+      "card_type": "insight",
+      "title": "Morning Brief — 2026-03-01",
+      "body": "(fake coach) Morning brief for 2026-03-01: review recovery, sleep and training load before choosing today's session.",
+      "question": null,
+      "target_date": "2026-03-01",
+      "created_at": "2026-03-01T13:00:00Z"
+    }
+  ],
+  "budget": {
+    "chicago_month": "2026-03",
+    "month_spend_usd": 5.001425,
+    "monthly_cap_usd": 5.0,
+    "chicago_date": "2026-03-01",
+    "daily_calls_used": 3,
+    "daily_call_limit": 20,
+    "paused": true
+  }
+}

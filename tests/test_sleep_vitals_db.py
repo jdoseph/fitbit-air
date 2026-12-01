@@ -68,11 +68,26 @@ def test_tables_and_columns(conn) -> None:
     stage_types = {r[1]: (r[2], r[3], r[4]) for r in conn.execute("PRAGMA table_info(sleep_stages)")}
     assert stage_types["awake_min"] == ("INTEGER", 1, "0")
     assert stage_types["external_id"] == ("TEXT", 0, None)
-    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-    for absent in ("daily_activity", "hr_samples", "google_health_sync_state"):
-        assert absent not in names
-    workout_cols = [r[1] for r in conn.execute("PRAGMA table_info(workouts)")]
-    assert workout_cols == ["id", "date", "start_time", "duration_min", "avg_hr_bpm", "max_hr_bpm", "sport"]
+
+
+def test_005_alone_adds_only_its_tables(tmp_path) -> None:
+    """005 by itself creates only its four tables and leaves ``workouts`` untouched.
+
+    (After the full migrator runs, 004_google_health legitimately adds PR #4's other tables.)
+    """
+    with closing(sqlite3.connect(tmp_path / "only005.db")) as raw:
+        raw.executescript(db.DDL)
+        tables_sql = "SELECT name FROM sqlite_master WHERE type = 'table'"
+        before = {r[0] for r in raw.execute(tables_sql)}
+        raw.executescript((MIGRATIONS_DIR / "005_sleep_vitals.sql").read_text(encoding="utf-8"))
+        names = {r[0] for r in raw.execute(tables_sql)}
+        assert names - before <= set(EXPECTED_COLUMNS)
+        for table, cols in EXPECTED_COLUMNS.items():
+            assert [r[1] for r in raw.execute(f"PRAGMA table_info({table})")] == cols
+        for absent in ("daily_activity", "hr_samples", "google_health_sync_state"):
+            assert absent not in names
+        workout_cols = [r[1] for r in raw.execute("PRAGMA table_info(workouts)")]
+        assert workout_cols == ["id", "date", "start_time", "duration_min", "avg_hr_bpm", "max_hr_bpm", "sport"]
 
 
 def test_migration_idempotent(tmp_path) -> None:

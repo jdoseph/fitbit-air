@@ -183,3 +183,4 @@ Joseph answered the open decisions in PR review:
 32. Tailscale — Pricing (Personal plan, free): https://tailscale.com/pricing
 33. Tailscale Docs — Tailscale Serve (automatic HTTPS certificates): https://tailscale.com/kb/1312/serve
 34. Anthropic — Claude API pricing: https://platform.claude.com/docs/en/about-claude/pricing
+35. Google Health API — RPC v4 reference (`ActiveZoneMinutes` is 1/min fat burn, 2/min cardio & peak; `ActiveZoneMinutesRollupValue.sum_in_*_heart_zone` are already-weighted zone AZM): https://developers.google.com/health/reference/rpc/google.devicesandservices.health.v4

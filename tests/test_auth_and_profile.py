@@ -16,7 +16,18 @@ from fitbit_air.auth import require_bearer_token
 
 TOKEN = "s3cret-token"
 D = date(2026, 3, 1)
-PROTECTED = [("GET", "/today?date=2026-03-01"), ("GET", "/profile"), ("GET", "/status"), ("PUT", "/profile")]
+PROTECTED = [
+    ("GET", "/today?date=2026-03-01"),
+    ("GET", "/profile"),
+    ("GET", "/status"),
+    ("PUT", "/profile"),
+    ("GET", "/feed"),
+    ("POST", "/coach/brief"),
+    ("POST", "/coach/ask"),
+    ("GET", "/sleep"),
+    ("GET", "/vitals"),
+    ("GET", "/readiness"),
+]
 DOCS_PATHS = ("/docs", "/openapi.json", "/redoc", "/docs/oauth2-redirect")
 TRAILING_SLASH_PATHS = ("/today/", "/profile/")
 VALID_PROFILE = {"max_hr_bpm": 185, "default_rhr_bpm": 50.0, "default_sleep_need_min": 450}
@@ -27,6 +38,7 @@ def db_path(tmp_path, monkeypatch):
     path = tmp_path / "auth.db"
     monkeypatch.setenv("FITBIT_AIR_DB", str(path))
     monkeypatch.delenv("FITBIT_AIR_STALE_HOURS", raising=False)
+    monkeypatch.setenv("FITBIT_AIR_COACH_CLIENT", "fake")  # coach routes: zero network
     return path
 
 
@@ -45,6 +57,8 @@ def client(db_path, monkeypatch) -> TestClient:
 def _call(c: TestClient, method: str, path: str, **kw):
     if method == "PUT":
         kw.setdefault("json", VALID_PROFILE)
+    elif path == "/coach/ask":
+        kw.setdefault("json", {"question": "Rest today?"})
     return c.request(method, path, **kw)
 
 
