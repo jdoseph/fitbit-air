@@ -4,6 +4,7 @@ import UIKit
 /// Single-screen dashboard for today's Recovery, Strain, Sleep and ACWR.
 struct TodayView: View {
     @AppStorage("backendBaseURL") private var backendBaseURL: String = TodayEndpoint.defaultBaseURL
+    @AppStorage("backendAPIToken") private var backendAPIToken: String = ""
     @StateObject private var viewModel = TodayViewModel()
     @State private var isShowingSettings = false
 
@@ -14,7 +15,7 @@ struct TodayView: View {
                     .padding()
             }
             .refreshable {
-                await viewModel.refresh(baseURL: backendBaseURL)
+                await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Fitbit Air")
@@ -29,13 +30,13 @@ struct TodayView: View {
                 }
             }
             .sheet(isPresented: $isShowingSettings) {
-                SettingsSheet(backendBaseURL: $backendBaseURL) { savedURL in
-                    Task { await viewModel.refresh(baseURL: savedURL) }
+                SettingsSheet(backendBaseURL: $backendBaseURL, apiToken: $backendAPIToken) { savedURL, savedToken in
+                    Task { await viewModel.refresh(baseURL: savedURL, token: savedToken) }
                 }
             }
             .task {
                 if case .idle = viewModel.state {
-                    await viewModel.refresh(baseURL: backendBaseURL)
+                    await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken)
                 }
             }
         }
@@ -48,13 +49,13 @@ struct TodayView: View {
             ProgressView("Loading today's metrics…")
                 .frame(maxWidth: .infinity, minHeight: 320)
         case .loaded(let response):
-            TodayDashboard(response: response)
+            TodayDashboard(response: response, lastFetchedAt: viewModel.lastFetchedAt)
         case .error(let message, let attemptedURL):
             ErrorStateView(
                 message: message,
                 attemptedURL: attemptedURL,
                 onRetry: {
-                    Task { await viewModel.refresh(baseURL: backendBaseURL) }
+                    Task { await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken) }
                 },
                 onOpenSettings: {
                     isShowingSettings = true
@@ -68,12 +69,31 @@ struct TodayView: View {
 
 private struct TodayDashboard: View {
     let response: TodayResponse
+    var lastFetchedAt: Date? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(response.date)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+
+            // Re-render every minute so the relative "Last synced …" text stays current.
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let freshness = FreshnessFormatter.presentation(
+                    freshness: response.freshness,
+                    lastFetchedAt: lastFetchedAt,
+                    now: context.date
+                )
+                VStack(alignment: .leading, spacing: 12) {
+                    Text([freshness.lastSyncedText, freshness.lastFetchedText].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if freshness.isStale, let message = freshness.staleMessage {
+                        StaleDataBanner(message: message)
+                    }
+                }
+            }
 
             if response.looksEmpty {
                 EmptyDataBanner()
@@ -239,6 +259,32 @@ private struct EmptyDataBanner: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color.orange.opacity(0.15))
         )
+    }
+}
+
+private struct StaleDataBanner: View {
+    let message: String
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Data may be stale")
+                    .font(.subheadline.weight(.semibold))
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } icon: {
+            Image(systemName: "clock.badge.exclamationmark")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.yellow.opacity(0.18))
+        )
+        .accessibilityElement(children: .combine)
     }
 }
 

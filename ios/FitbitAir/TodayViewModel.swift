@@ -12,11 +12,15 @@ final class TodayViewModel: ObservableObject {
     }
 
     @Published private(set) var state: State = .idle
+    /// When `GET /today` last succeeded on this device (drives the "Checked …" label).
+    @Published private(set) var lastFetchedAt: Date?
 
     private let fetcher: any TodayFetching
+    private let now: () -> Date
 
-    init(fetcher: any TodayFetching) {
+    init(fetcher: any TodayFetching, now: @escaping () -> Date = { Date() }) {
         self.fetcher = fetcher
+        self.now = now
     }
 
     convenience init() {
@@ -29,12 +33,12 @@ final class TodayViewModel: ObservableObject {
         return nil
     }
 
-    /// Loads `GET /today` from `baseURL`.
+    /// Loads `GET /today` from `baseURL`, sending `token` as a bearer token when non-blank.
     ///
     /// - Existing `.loaded` data stays visible while reloading (pull-to-refresh).
     /// - Cancellation (`CancellationError` / `URLError.cancelled`) never clobbers the
     ///   previous state; a cancelled first load falls back to the pre-load state.
-    func refresh(baseURL: String) async {
+    func refresh(baseURL: String, token: String = "") async {
         let url: URL
         do {
             url = try TodayEndpoint.makeURL(baseURL: baseURL)
@@ -49,8 +53,9 @@ final class TodayViewModel: ObservableObject {
         }
 
         do {
-            let response = try await fetcher.fetchToday(from: url)
+            let response = try await fetcher.fetchToday(from: url, token: token)
             state = .loaded(response)
+            lastFetchedAt = now()
         } catch {
             if Self.isCancellation(error) {
                 if case .loading = state {
