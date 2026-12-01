@@ -1,0 +1,140 @@
+"""FastAPI app exposing ``GET /today``."""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+from contextlib import closing
+from dataclasses import asdict
+from datetime import date, timedelta
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+
+from fitbit_air import db, scoring
+from fitbit_air.models import AcwrOut, RecoveryOut, SleepOut, StrainOut, TodayResponse
+
+DEFAULT_DB_PATH = "fitbit_air.db"
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+app = FastAPI(title="Fitbit Air", version="0.1.0")
+
+
+def get_db_path() -> str:
+    """Resolve the SQLite path per request from ``FITBIT_AIR_DB``."""
+    return os.environ.get("FITBIT_AIR_DB", DEFAULT_DB_PATH)
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _parse_target_date(value: str | None) -> date:
+    if value is None:
+        return _today()
+    if not _DATE_RE.fullmatch(value):
+        raise HTTPException(status_code=422, detail="date must be formatted YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"invalid date: {value}") from exc
+
+
+# --- Assembly from SQLite ----------------------------------------------------------
+
+
+def compute_sleep(conn: sqlite3.Connection, target: date) -> scoring.SleepScoreResult:
+    record = db.get_sleep(conn, target)
+    if record is None:
+        return scoring.score_sleep(None, None)
+    need = record.sleep_need_min
+    if need is None:
+        need = db.get_user_profile(conn).default_sleep_need_min
+    return scoring.score_sleep(record.time_in_bed_min, record.time_asleep_min, need)
+
+
+def compute_strain(conn: sqlite3.Connection, target: date) -> scoring.StrainResult:
+    profile = db.get_user_profile(conn)
+    rhr = db.get_rhr(conn, target)
+    return scoring.score_strain(
+        db.get_workouts(conn, target),
+        rhr_bpm=profile.default_rhr_bpm if rhr is None else rhr,
+        max_hr_bpm=float(profile.max_hr_bpm),
+    )
+
+
+def compute_recovery(
+    conn: sqlite3.Connection, target: date, sleep_score: int | None
+) -> scoring.RecoveryResult:
+    start, end = db.recovery_baseline_bounds(target)
+    return scoring.score_recovery(
+        hrv_today=db.get_hrv(conn, target),
+        rhr_today=db.get_rhr(conn, target),
+        sleep_score=sleep_score,
+        hrv_baseline=db.get_hrv_window(conn, start, end),
+        rhr_baseline=db.get_rhr_window(conn, start, end),
+    )
+
+
+def daily_loads(conn: sqlite3.Connection, target: date) -> list[float]:
+    """Raw daily TRIMP, oldest -> newest, ending on ``target``.
+
+    Returns 28 entries once >= 28 days of history exist; otherwise only the
+    available days since the earliest data date (so ACWR reports
+    ``insufficient_baseline`` rather than padding pre-onboarding zeros).
+    """
+    window = scoring.CHRONIC_WINDOW_DAYS
+    earliest = db.get_earliest_data_date(conn)
+    history_days = 0 if earliest is None else (target - earliest).days + 1
+    n_days = window if history_days >= window else max(history_days, 0)
+    if n_days == 0:
+        return []
+
+    start = target - timedelta(days=n_days - 1)
+    profile = db.get_user_profile(conn)
+    rhr_by_date = db.get_rhr_by_date_window(conn, start, target)
+    by_date: dict[str, list[scoring.WorkoutLike]] = {}
+    for w in db.get_workouts_window(conn, start, target):
+        by_date.setdefault(w.date, []).append(w)
+
+    loads: list[float] = []
+    for offset in range(n_days):
+        day = (start + timedelta(days=offset)).isoformat()
+        rhr = rhr_by_date.get(day, profile.default_rhr_bpm)
+        loads.append(scoring.daily_trimp(by_date.get(day, []), rhr, float(profile.max_hr_bpm)))
+    return loads
+
+
+def compute_acwr(conn: sqlite3.Connection, target: date) -> scoring.AcwrResult:
+    return scoring.score_acwr(daily_loads(conn, target))
+
+
+def build_today(conn: sqlite3.Connection, target: date) -> TodayResponse:
+    sleep = compute_sleep(conn, target)
+    strain = compute_strain(conn, target)
+    recovery = compute_recovery(conn, target, sleep.value)
+    acwr = compute_acwr(conn, target)
+    return TodayResponse(
+        date=target.isoformat(),
+        recovery=RecoveryOut(**asdict(recovery)),
+        strain=StrainOut(**asdict(strain)),
+        sleep=SleepOut(**asdict(sleep)),
+        acwr=AcwrOut(**asdict(acwr)),
+    )
+
+
+# --- Routes ---------------------------------------------------------------------------
+
+
+@app.get("/today", response_model=TodayResponse)
+def today(
+    db_path: Annotated[str, Depends(get_db_path)],
+    date_param: Annotated[
+        str | None,
+        Query(alias="date", description="Target date, YYYY-MM-DD (default: server today)"),
+    ] = None,
+) -> TodayResponse:
+    target = _parse_target_date(date_param)
+    with closing(db.get_connection(db_path)) as conn:
+        return build_today(conn, target)
