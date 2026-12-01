@@ -7,18 +7,40 @@ import re
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
 from fitbit_air import db, scoring
-from fitbit_air.models import AcwrOut, RecoveryOut, SleepOut, StrainOut, TodayResponse
+from fitbit_air.auth import BearerAuthMiddleware, require_bearer_token
+from fitbit_air.jobs import compute_freshness, job_status_out, list_job_states
+from fitbit_air.models import (
+    AcwrOut,
+    ProfileOut,
+    ProfileUpdate,
+    RecoveryOut,
+    SleepOut,
+    StatusResponse,
+    StrainOut,
+    TodayResponse,
+)
+from fitbit_air.timeutil import APP_TIMEZONE_NAME, format_utc_iso, now_utc, today_chicago
 
 DEFAULT_DB_PATH = "fitbit_air.db"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-app = FastAPI(title="Fitbit Air", version="0.1.0")
+# Fail-closed: ASGI middleware enforces bearer auth before routing/redirects on
+# every path except ``GET /health`` and ``GET /health/``; built-in docs are disabled.
+app = FastAPI(
+    title="Fitbit Air",
+    version="0.1.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    dependencies=[Depends(require_bearer_token)],
+)
+app.add_middleware(BearerAuthMiddleware)
 
 
 def get_db_path() -> str:
@@ -29,8 +51,14 @@ def get_db_path() -> str:
     return os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH
 
 
+def _now_utc() -> datetime:
+    """Server clock (aware UTC); monkeypatch in tests to freeze time."""
+    return now_utc()
+
+
 def _today() -> date:
-    return date.today()
+    """Server "today" in America/Chicago, never the host's local TZ."""
+    return today_chicago(_now_utc)
 
 
 def _parse_target_date(value: str | None) -> date:
@@ -130,14 +158,65 @@ def build_today(conn: sqlite3.Connection, target: date) -> TodayResponse:
 # --- Routes ---------------------------------------------------------------------------
 
 
+@app.get("/health")
+@app.get("/health/", include_in_schema=False)
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
 @app.get("/today", response_model=TodayResponse)
 def today(
     db_path: Annotated[str, Depends(get_db_path)],
     date_param: Annotated[
         str | None,
-        Query(alias="date", description="Target date, YYYY-MM-DD (default: server today)"),
+        Query(alias="date", description="Target date, YYYY-MM-DD (default: today in America/Chicago)"),
     ] = None,
 ) -> TodayResponse:
     target = _parse_target_date(date_param)
     with closing(db.get_connection(db_path)) as conn:
-        return build_today(conn, target)
+        response = build_today(conn, target)
+        response.freshness = compute_freshness(conn, now=_now_utc())
+        return response
+
+
+def _profile_out(conn: sqlite3.Connection) -> ProfileOut:
+    p = db.get_user_profile(conn)
+    return ProfileOut(
+        name=p.name,
+        max_hr_bpm=p.max_hr_bpm,
+        default_rhr_bpm=p.default_rhr_bpm,
+        default_sleep_need_min=p.default_sleep_need_min,
+    )
+
+
+@app.get("/profile", response_model=ProfileOut)
+def get_profile(db_path: Annotated[str, Depends(get_db_path)]) -> ProfileOut:
+    with closing(db.get_connection(db_path)) as conn:
+        return _profile_out(conn)
+
+
+@app.put("/profile", response_model=ProfileOut)
+def put_profile(update: ProfileUpdate, db_path: Annotated[str, Depends(get_db_path)]) -> ProfileOut:
+    with closing(db.get_connection(db_path)) as conn:
+        name = update.name if update.name is not None else db.get_user_profile(conn).name
+        db.upsert_user_profile(
+            conn,
+            name=name,
+            max_hr_bpm=update.max_hr_bpm,
+            default_rhr_bpm=update.default_rhr_bpm,
+            default_sleep_need_min=update.default_sleep_need_min,
+        )
+        return _profile_out(conn)
+
+
+@app.get("/status", response_model=StatusResponse)
+def status(db_path: Annotated[str, Depends(get_db_path)]) -> StatusResponse:
+    now = _now_utc()
+    with closing(db.get_connection(db_path)) as conn:
+        return StatusResponse(
+            status="ok",
+            timezone=APP_TIMEZONE_NAME,
+            server_time=format_utc_iso(now),
+            freshness=compute_freshness(conn, now=now),
+            jobs=[job_status_out(s) for s in list_job_states(conn)],
+        )
