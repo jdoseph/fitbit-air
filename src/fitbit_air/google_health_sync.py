@@ -27,6 +27,7 @@ import httpx
 
 from fitbit_air import db, scoring
 from fitbit_air import google_health_db as ghdb
+from fitbit_air import config
 from fitbit_air.google_auth import REAUTH_INSTRUCTIONS, GoogleAuthError, resolve_token_path
 from fitbit_air.google_health_client import (
     DAILY_PAGE_SIZE,
@@ -42,7 +43,7 @@ from fitbit_air.google_health_client import (
 )
 
 LOCAL_TZ = ZoneInfo("America/Chicago")
-DEFAULT_DB_PATH = "fitbit_air.db"
+DEFAULT_DB_PATH = config.DEFAULT_DB_PATH
 DEFAULT_INITIAL_LOOKBACK_DAYS = 14
 DEFAULT_CATCHUP_OVERLAP_DAYS = 1
 SYNC_STATE_ALL = "all"
@@ -511,7 +512,7 @@ def build_workout(
 
 
 def _resolve_db_path(db_path: Path | str | None) -> str:
-    return str(db_path) if db_path else (os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH)
+    return str(db_path) if db_path else config.db_path()
 
 
 def _open_connection(db_path: str, dry_run: bool) -> sqlite3.Connection:
@@ -904,8 +905,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--db",
-        default=os.environ.get("FITBIT_AIR_DB") or DEFAULT_DB_PATH,
-        help="SQLite path (default: $FITBIT_AIR_DB, else fitbit_air.db)",
+        default=None,
+        help="SQLite path (default: $FITBIT_AIR_DB from the env file, else ~/.local/share/fitbit-air/fitbit_air.db)",
     )
     parser.add_argument(
         "--from",
@@ -928,6 +929,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="OAuth token file (default: $FITBIT_AIR_GOOGLE_TOKEN_PATH, else "
         "~/.config/fitbit-air/google_tokens.json)",
+    )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="Env file to load (default: $FITBIT_AIR_ENV_FILE, else ~/.config/fitbit-air/env)",
     )
     return parser
 
@@ -953,6 +959,7 @@ def main(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    config.load_env_file(config.env_file_path(args.env_file))
     if args.start_date and args.end_date and args.start_date > args.end_date:
         parser.error("--from must be on or before --to")
     try:

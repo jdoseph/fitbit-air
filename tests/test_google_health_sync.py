@@ -25,7 +25,7 @@ from fitbit_air.google_health_client import (
     HEART_RATE_PAGE_SIZE,
     SESSION_PAGE_SIZE,
 )
-from fitbit_air.migrations.slice_04_google_health import NEW_TABLES
+from fitbit_air.migrations.google_health_schema import NEW_TABLES
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "google_health"
 START = date(2026, 3, 1)

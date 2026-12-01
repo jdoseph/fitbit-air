@@ -100,3 +100,8 @@ def apply_slice_04_migration(conn: sqlite3.Connection) -> None:
         if name not in existing:
             conn.execute(f"ALTER TABLE workouts ADD COLUMN {name} {decl}")
     conn.executescript(SLICE_04_DDL)
+
+
+def apply(conn: sqlite3.Connection) -> None:
+    """Migrator entry point (version ``004_google_health``)."""
+    apply_slice_04_migration(conn)

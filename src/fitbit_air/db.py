@@ -6,7 +6,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from fitbit_air.migrations.slice_04_google_health import apply_slice_04_migration
+from fitbit_air.migrations import apply_migrations
 from fitbit_air.models import SleepRecord, UserProfile, WorkoutRecord
 
 DateLike = date | str
@@ -71,8 +71,8 @@ def recovery_baseline_bounds(target: date) -> tuple[date, date]:
 def init_db(conn: sqlite3.Connection) -> None:
     """Idempotently create the schema and the default single-row user profile."""
     conn.executescript(DDL)
-    apply_slice_04_migration(conn)
     conn.commit()
+    apply_migrations(conn)
 
 
 def get_connection(db_path: Path | str) -> sqlite3.Connection:

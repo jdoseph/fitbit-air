@@ -13,6 +13,7 @@ from fitbit_air import db
 from fitbit_air.api import DEFAULT_DB_PATH, app, daily_loads, get_db_path
 from fitbit_air.scoring import workout_trimp
 from fitbit_air.seed import seed_database
+from fitbit_air.timeutil import today_chicago
 
 D = date(2026, 3, 1)
 HRV_B = [50.0, 54.0, 54.0, 58.0, 58.0, 62.0, 62.0, 66.0, 66.0, 70.0]
@@ -37,9 +38,15 @@ EXPECTED_WORKED_EXAMPLE = {
 }
 
 
+TOKEN = "test-token-slice-03"
+FRESHNESS_KEYS = {"last_synced_at", "is_stale", "stale_reason", "stale_threshold_hours"}
+
+
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(app)
+def client(monkeypatch) -> TestClient:
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", TOKEN)
+    monkeypatch.delenv("FITBIT_AIR_STALE_HOURS", raising=False)
+    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
 
 
 @pytest.fixture
@@ -97,7 +104,14 @@ def test_today_hand_seeded_matches_worked_examples(client, db_path) -> None:
 
     resp = client.get("/today", params={"date": "2026-03-01"})
     assert resp.status_code == 200
-    assert resp.json() == EXPECTED_WORKED_EXAMPLE
+    body = resp.json()
+    freshness = body.pop("freshness")
+    assert body == EXPECTED_WORKED_EXAMPLE
+    assert set(freshness) == FRESHNESS_KEYS
+    # Fresh DB: no job has run yet -> stale "never synced".
+    assert freshness["last_synced_at"] is None
+    assert freshness["is_stale"] is True
+    assert freshness["stale_threshold_hours"] == 4
 
 
 def test_today_seeded_day_60_all_ok(client, db_path) -> None:
@@ -155,9 +169,9 @@ def test_today_empty_db(client, db_path) -> None:
 
 
 def test_today_defaults_to_today(client, db_path) -> None:
-    before = date.today().isoformat()
+    before = today_chicago().isoformat()
     resp = client.get("/today")
-    after = date.today().isoformat()
+    after = today_chicago().isoformat()
     assert resp.status_code == 200
     assert resp.json()["date"] in {before, after}
 
@@ -217,8 +231,13 @@ def test_acwr_zero_chronic_load_from_db(client, db_path) -> None:
     )
 
 
-def test_empty_db_env_is_treated_as_unset(monkeypatch) -> None:
+def test_empty_db_env_is_treated_as_unset(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    expected = str(tmp_path / ".local/share/fitbit-air/fitbit_air.db")
+    assert DEFAULT_DB_PATH == "~/.local/share/fitbit-air/fitbit_air.db"
     monkeypatch.setenv("FITBIT_AIR_DB", "")
-    assert get_db_path() == DEFAULT_DB_PATH
+    assert get_db_path() == expected
     monkeypatch.delenv("FITBIT_AIR_DB")
-    assert get_db_path() == DEFAULT_DB_PATH
+    assert get_db_path() == expected
+    monkeypatch.setenv("FITBIT_AIR_DB", "~/x.db")
+    assert get_db_path() == str(tmp_path / "x.db")
