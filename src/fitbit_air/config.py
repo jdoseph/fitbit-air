@@ -20,7 +20,7 @@ DEFAULT_PORT = 8000
 DEFAULT_STALE_HOURS = 4
 
 # Variables holding filesystem paths; ``~`` is expanded when loaded from the env file.
-PATH_KEYS = frozenset({"FITBIT_AIR_DB", "FITBIT_AIR_BACKUP_DIR", "FITBIT_AIR_ENV_FILE"})
+PATH_KEYS = frozenset({"FITBIT_AIR_DB", "FITBIT_AIR_BACKUP_DIR", "FITBIT_AIR_ENV_FILE", "FITBIT_AIR_GOOGLE_TOKEN_PATH"})
 
 
 def _unquote(value: str) -> str:

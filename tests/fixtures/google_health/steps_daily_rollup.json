@@ -1,0 +1,12 @@
+{
+  "rollupDataPoints": [
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 1 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 2 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "9037" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 2 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 3 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "7412" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 3 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 4 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "10285" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 4 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 5 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "5120" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 5 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 6 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "8890" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 6 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 7 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "9640" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 7 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 8 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "8150" } },
+    { "civilStartTime": { "date": { "year": 2026, "month": 3, "day": 8 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "civilEndTime": { "date": { "year": 2026, "month": 3, "day": 9 }, "time": { "hours": 0, "minutes": 0, "seconds": 0, "nanos": 0 } }, "steps": { "countSum": "11850" } }
+  ]
+}

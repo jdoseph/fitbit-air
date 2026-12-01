@@ -1,0 +1,53 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/me/dataTypes/sleep/dataPoints/sleep-2026-03-07-main",
+      "sleep": {
+        "interval": { "startTime": "2026-03-07T04:45:00Z", "startUtcOffset": "-21600s", "endTime": "2026-03-07T12:30:00Z", "endUtcOffset": "-21600s" },
+        "type": "STAGES",
+        "metadata": { "processed": true, "mainSleep": true, "manuallyEdited": false, "stagesStatus": "SUCCEEDED" },
+        "summary": {
+          "minutesInSleepPeriod": "465", "minutesAsleep": "430", "minutesAwake": "35",
+          "minutesToFallAsleep": "10", "minutesAfterWakeUp": "6",
+          "stagesSummary": [
+            { "type": "AWAKE", "minutes": "35", "count": "15" },
+            { "type": "LIGHT", "minutes": "230", "count": "22" },
+            { "type": "DEEP", "minutes": "95", "count": "5" },
+            { "type": "REM", "minutes": "105", "count": "6" }
+          ]
+        }
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/sleep/dataPoints/sleep-2026-03-08-main",
+      "sleep": {
+        "interval": { "startTime": "2026-03-08T05:00:00Z", "startUtcOffset": "-21600s", "endTime": "2026-03-08T12:40:00Z", "endUtcOffset": "-18000s" },
+        "type": "STAGES",
+        "metadata": { "processed": true, "mainSleep": true, "manuallyEdited": false, "stagesStatus": "SUCCEEDED" },
+        "summary": {
+          "minutesInSleepPeriod": "460", "minutesAsleep": "420", "minutesAwake": "40",
+          "minutesToFallAsleep": "12", "minutesAfterWakeUp": "8",
+          "stagesSummary": [
+            { "type": "AWAKE", "minutes": "40", "count": "18" },
+            { "type": "LIGHT", "minutes": "225", "count": "24" },
+            { "type": "DEEP", "minutes": "90", "count": "5" },
+            { "type": "REM", "minutes": "105", "count": "6" }
+          ]
+        },
+        "stages": [
+          { "startTime": "2026-03-08T05:00:00Z", "endTime": "2026-03-08T05:12:00Z", "type": "AWAKE" },
+          { "startTime": "2026-03-08T05:12:00Z", "endTime": "2026-03-08T06:12:00Z", "type": "LIGHT" }
+        ]
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/sleep/dataPoints/sleep-2026-03-08-nap",
+      "sleep": {
+        "interval": { "startTime": "2026-03-08T19:00:00Z", "startUtcOffset": "-18000s", "endTime": "2026-03-08T19:45:00Z", "endUtcOffset": "-18000s" },
+        "type": "CLASSIC",
+        "metadata": { "processed": true, "mainSleep": false, "manuallyEdited": false, "stagesStatus": "SKIPPED_TOO_SHORT" },
+        "summary": { "minutesInSleepPeriod": "45", "minutesAsleep": "40", "minutesAwake": "5" }
+      }
+    }
+  ]
+}

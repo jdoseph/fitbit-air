@@ -1,0 +1,11 @@
+{
+  "dataPoints": [
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-01", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 1 }, "averagePercentage": 97.1, "lowerBoundPercentage": 95.0, "upperBoundPercentage": 99.0, "standardDeviationPercentage": 0.8 } },
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-02", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 2 }, "averagePercentage": 97.4, "lowerBoundPercentage": 95.5, "upperBoundPercentage": 99.0, "standardDeviationPercentage": 0.7 } },
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-03", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 3 }, "averagePercentage": 96.8, "lowerBoundPercentage": 94.5, "upperBoundPercentage": 98.5, "standardDeviationPercentage": 1.0 } },
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-04", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 4 }, "averagePercentage": 97.0, "lowerBoundPercentage": 95.0, "upperBoundPercentage": 99.0, "standardDeviationPercentage": 0.9 } },
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-06", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 6 }, "averagePercentage": 97.3, "lowerBoundPercentage": 95.0, "upperBoundPercentage": 99.0, "standardDeviationPercentage": 0.8 } },
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-07", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 7 }, "averagePercentage": 97.5, "lowerBoundPercentage": 96.0, "upperBoundPercentage": 99.0, "standardDeviationPercentage": 0.6 } },
+    { "dataPointName": "users/me/dataTypes/daily-oxygen-saturation/dataPoints/2026-03-08", "dailyOxygenSaturation": { "date": { "year": 2026, "month": 3, "day": 8 }, "averagePercentage": 97.2, "lowerBoundPercentage": 95.0, "upperBoundPercentage": 99.0, "standardDeviationPercentage": 0.9 } }
+  ]
+}

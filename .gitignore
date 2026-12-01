@@ -21,3 +21,8 @@ ios/build/
 DerivedData/
 xcuserdata/
 *.xcresult/
+
+# Google Health OAuth (tokens live outside the repo; defense-in-depth)
+google_tokens.json
+*_tokens.json
+client_secret*.json
