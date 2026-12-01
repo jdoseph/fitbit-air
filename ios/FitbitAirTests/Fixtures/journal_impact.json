@@ -1,0 +1,246 @@
+{
+  "min_group_days": 5,
+  "window": "all",
+  "impacts": [
+    {
+      "tag_id": 1,
+      "tag_slug": "alcohol",
+      "display_name": "Alcohol",
+      "sort_order": 10,
+      "recovery": {
+        "status": "ok",
+        "delta": -32.3,
+        "yes_mean": 42.9,
+        "no_mean": 75.2,
+        "yes_days": 12,
+        "no_days": 18,
+        "detail": null
+      },
+      "sleep": {
+        "status": "ok",
+        "delta": -2.7,
+        "yes_mean": 88.5,
+        "no_mean": 91.2,
+        "yes_days": 12,
+        "no_days": 18,
+        "detail": null
+      }
+    },
+    {
+      "tag_id": 5,
+      "tag_slug": "magnesium",
+      "display_name": "Magnesium",
+      "sort_order": 50,
+      "recovery": {
+        "status": "ok",
+        "delta": 9.6,
+        "yes_mean": 69.1,
+        "no_mean": 59.6,
+        "yes_days": 9,
+        "no_days": 9,
+        "detail": null
+      },
+      "sleep": {
+        "status": "ok",
+        "delta": 18.4,
+        "yes_mean": 97.7,
+        "no_mean": 79.3,
+        "yes_days": 10,
+        "no_days": 10,
+        "detail": null
+      }
+    },
+    {
+      "tag_id": 2,
+      "tag_slug": "late_caffeine",
+      "display_name": "Late Caffeine",
+      "sort_order": 20,
+      "recovery": {
+        "status": "ok",
+        "delta": -4.3,
+        "yes_mean": 58.8,
+        "no_mean": 63.1,
+        "yes_days": 10,
+        "no_days": 17,
+        "detail": null
+      },
+      "sleep": {
+        "status": "ok",
+        "delta": -16.4,
+        "yes_mean": 79.8,
+        "no_mean": 96.2,
+        "yes_days": 12,
+        "no_days": 18,
+        "detail": null
+      }
+    },
+    {
+      "tag_id": 3,
+      "tag_slug": "late_meal",
+      "display_name": "Late Meal",
+      "sort_order": 30,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 4,
+        "no_days": 6,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 4 yes, 6 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 4,
+        "no_days": 6,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 4 yes, 6 no)."
+      }
+    },
+    {
+      "tag_id": 4,
+      "tag_slug": "screens_before_bed",
+      "display_name": "Screens Before Bed",
+      "sort_order": 40,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 6,
+        "no_days": 4,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 6 yes, 4 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 6,
+        "no_days": 4,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 6 yes, 4 no)."
+      }
+    },
+    {
+      "tag_id": 6,
+      "tag_slug": "melatonin",
+      "display_name": "Melatonin",
+      "sort_order": 60,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 0,
+        "no_days": 0,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 0 yes, 0 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 0,
+        "no_days": 0,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 0 yes, 0 no)."
+      }
+    },
+    {
+      "tag_id": 7,
+      "tag_slug": "reading_before_bed",
+      "display_name": "Reading Before Bed",
+      "sort_order": 70,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 3,
+        "no_days": 3,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 3 yes, 3 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 3,
+        "no_days": 3,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 3 yes, 3 no)."
+      }
+    },
+    {
+      "tag_id": 8,
+      "tag_slug": "stretching_mobility",
+      "display_name": "Stretching / Mobility",
+      "sort_order": 80,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 2,
+        "no_days": 2,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 2 yes, 2 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 2,
+        "no_days": 2,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 2 yes, 2 no)."
+      }
+    },
+    {
+      "tag_id": 9,
+      "tag_slug": "high_stress_day",
+      "display_name": "High Stress Day",
+      "sort_order": 90,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 0,
+        "no_days": 0,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 0 yes, 0 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 0,
+        "no_days": 0,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 0 yes, 0 no)."
+      }
+    },
+    {
+      "tag_id": 10,
+      "tag_slug": "travel",
+      "display_name": "Travel",
+      "sort_order": 100,
+      "recovery": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 0,
+        "no_days": 0,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 0 yes, 0 no)."
+      },
+      "sleep": {
+        "status": "insufficient_data",
+        "delta": null,
+        "yes_mean": null,
+        "no_mean": null,
+        "yes_days": 0,
+        "no_days": 0,
+        "detail": "Need at least 5 yes and 5 no days with a score (have 0 yes, 0 no)."
+      }
+    }
+  ]
+}
