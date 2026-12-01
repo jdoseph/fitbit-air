@@ -49,8 +49,8 @@ def _names(c: sqlite3.Connection, kind: str) -> set[str]:
 def test_init_db_creates_coach_tables_and_indexes(conn) -> None:
     assert NEW_TABLES <= _names(conn, "table")
     assert NEW_INDEXES <= _names(conn, "index")
-    applied = [r[0] for r in conn.execute("SELECT name FROM schema_migrations")]
-    assert applied == ["006_coach_feed.sql"]
+    applied = [r[0] for r in conn.execute("SELECT version FROM schema_migrations")]
+    assert "006_coach_feed" in applied
 
 
 def test_migrations_are_idempotent(conn) -> None:
@@ -60,7 +60,10 @@ def test_migrations_are_idempotent(conn) -> None:
     db.init_db(conn)
     assert apply_migrations(conn) == []
     assert (_names(conn, "table") | _names(conn, "index")) == before
-    assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 1
+    assert (
+        conn.execute("SELECT COUNT(*) FROM schema_migrations WHERE version = '006_coach_feed'").fetchone()[0]
+        == 1
+    )
     assert len(coach_db.list_goals(conn)) == 1
 
 

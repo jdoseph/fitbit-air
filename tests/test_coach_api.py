@@ -19,6 +19,9 @@ from fitbit_air import coach_api, coach_db, db
 from fitbit_air.api import app
 from fitbit_air.coach_client import FakeAnthropicClient
 
+TOKEN = "test-token-slice-06"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
 D = date(2026, 3, 1)
 NOW = datetime(2026, 3, 1, 14, 0, tzinfo=UTC)  # 08:00 CST on D
 
@@ -86,6 +89,7 @@ def seed_memory_and_metrics(path: Path) -> None:
 def db_path(tmp_path, monkeypatch) -> Path:
     path = tmp_path / "coach_api.db"
     monkeypatch.setenv("FITBIT_AIR_DB", str(path))
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", TOKEN)
     monkeypatch.delenv("FITBIT_AIR_COACH_CLIENT", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     return path
@@ -101,7 +105,7 @@ def client(db_path, mock_client) -> Iterator[TestClient]:
     app.dependency_overrides[coach_api.get_coach_client_provider] = lambda: lambda: mock_client
     app.dependency_overrides[coach_api.get_now] = lambda: NOW
     try:
-        yield TestClient(app)
+        yield TestClient(app, headers=AUTH)
     finally:
         app.dependency_overrides.clear()
 
@@ -111,7 +115,7 @@ def env_client(db_path) -> Iterator[TestClient]:
     """Client using the real env-based client resolution (no provider override)."""
     app.dependency_overrides[coach_api.get_now] = lambda: NOW
     try:
-        yield TestClient(app)
+        yield TestClient(app, headers=AUTH)
     finally:
         app.dependency_overrides.clear()
 
@@ -125,6 +129,24 @@ CARD_KEYS = {"id", "card_type", "title", "body", "question", "target_date", "cre
 
 
 # --- GET /feed -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [("GET", "/feed", None), ("POST", "/coach/brief", {}), ("POST", "/coach/ask", {"question": "Hi?"})],
+)
+def test_coach_routes_require_bearer_token(db_path, mock_client, method, path, body) -> None:
+    app.dependency_overrides[coach_api.get_coach_client_provider] = lambda: lambda: mock_client
+    try:
+        anon = TestClient(app)
+        resp = anon.request(method, path, json=body)
+        wrong = anon.request(method, path, json=body, headers={"Authorization": "Bearer wrong"})
+    finally:
+        app.dependency_overrides.clear()
+    assert resp.status_code == 401
+    assert wrong.status_code == 401
+    assert mock_client.calls == []
+    assert _rows(db_path, "SELECT COUNT(*) FROM coach_feed")[0][0] == 0
 
 
 def test_feed_empty(client) -> None:
@@ -243,7 +265,7 @@ def test_brief_chicago_default_date_differs_from_utc(db_path, mock_client) -> No
     app.dependency_overrides[coach_api.get_coach_client_provider] = lambda: lambda: mock_client
     app.dependency_overrides[coach_api.get_now] = lambda: late
     try:
-        resp = TestClient(app).post("/coach/brief")
+        resp = TestClient(app, headers=AUTH).post("/coach/brief")
     finally:
         app.dependency_overrides.clear()
     assert resp.json()["card"]["target_date"] == "2026-03-01"
@@ -522,7 +544,7 @@ def test_fake_client_records_calls_and_matches_sdk_shape() -> None:
 def test_get_today_contract_unchanged(env_client, db_path) -> None:
     resp = env_client.get("/today", params={"date": "2026-03-01"})
     assert resp.status_code == 200
-    assert set(resp.json()) == {"date", "recovery", "strain", "sleep", "acwr"}
+    assert set(resp.json()) == {"date", "recovery", "strain", "sleep", "acwr", "freshness"}
 
 
 def test_prompt_shrinks_to_30_days_and_trims_notes_above_soft_target(

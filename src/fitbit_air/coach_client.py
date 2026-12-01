@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+from fitbit_air import config
 
 CLIENT_MODE_ENV = "FITBIT_AIR_COACH_CLIENT"
 API_KEY_ENV = "ANTHROPIC_API_KEY"
@@ -179,7 +180,7 @@ class FakeAnthropicClient:
 
 
 def resolve_client_mode() -> str:
-    return (os.environ.get(CLIENT_MODE_ENV) or "live").strip().lower()
+    return config.get_str(CLIENT_MODE_ENV, "live").lower()
 
 
 def make_live_client(api_key: str) -> CoachClient:
@@ -194,7 +195,7 @@ def resolve_client_from_env() -> CoachClient:
     if mode == "fake":
         return FakeAnthropicClient()
     if mode == "live":
-        api_key = (os.environ.get(API_KEY_ENV) or "").strip()
+        api_key = config.get_str(API_KEY_ENV)
         if not api_key:
             raise CoachClientConfigError(
                 "missing_api_key",

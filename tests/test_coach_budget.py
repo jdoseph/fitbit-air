@@ -28,6 +28,7 @@ from fitbit_air.coach_budget import (
 
 # 2026-03-10 12:00 CDT
 NOW = datetime(2026, 3, 10, 17, 0, tzinfo=UTC)
+TOKEN = "test-token-slice-06"
 
 
 class MockClient:
@@ -56,6 +57,7 @@ class MockClient:
 def db_path(tmp_path, monkeypatch) -> Path:
     path = tmp_path / "budget.db"
     monkeypatch.setenv("FITBIT_AIR_DB", str(path))
+    monkeypatch.setenv("FITBIT_AIR_API_TOKEN", TOKEN)
     with closing(db.get_connection(path)):
         pass
     return path
@@ -76,7 +78,7 @@ def client(db_path, mock_client, clock) -> Iterator[TestClient]:
     app.dependency_overrides[coach_api.get_coach_client_provider] = lambda: lambda: mock_client
     app.dependency_overrides[coach_api.get_now] = lambda: clock["now"]
     try:
-        yield TestClient(app)
+        yield TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
     finally:
         app.dependency_overrides.clear()
 

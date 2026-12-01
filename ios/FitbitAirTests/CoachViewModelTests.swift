@@ -7,8 +7,8 @@ import XCTest
 /// Returns configurable canned results immediately and records every call.
 final class StubCoachService: CoachService, @unchecked Sendable {
     enum Call: Equatable {
-        case feed(URL)
-        case ask(URL, String)
+        case feed(URL, token: String)
+        case ask(URL, String, token: String)
     }
 
     private let lock = NSLock()
@@ -38,16 +38,16 @@ final class StubCoachService: CoachService, @unchecked Sendable {
         locked { storedCalls }
     }
 
-    func fetchFeed(from url: URL) async throws -> FeedResponse {
+    func fetchFeed(from url: URL, token: String) async throws -> FeedResponse {
         try locked { () -> Result<FeedResponse, Error> in
-            storedCalls.append(.feed(url))
+            storedCalls.append(.feed(url, token: token))
             return storedFeedResult
         }.get()
     }
 
-    func askCoach(at url: URL, question: String) async throws -> CoachAskResponse {
+    func askCoach(at url: URL, question: String, token: String) async throws -> CoachAskResponse {
         try locked { () -> Result<CoachAskResponse, Error> in
-            storedCalls.append(.ask(url, question))
+            storedCalls.append(.ask(url, question, token: token))
             return storedAskResult
         }.get()
     }
@@ -67,7 +67,9 @@ final class SuspendingCoachService: CoachService, @unchecked Sendable {
     private var pendingAsks: [CheckedContinuation<CoachAskResponse, Error>] = []
     private var callCount = 0
     private var feedURLs: [URL] = []
+    private var feedTokens: [String] = []
     private var askQuestions: [String] = []
+    private var askTokens: [String] = []
     private var callWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     var requestedFeedURLs: [URL] {
@@ -76,26 +78,40 @@ final class SuspendingCoachService: CoachService, @unchecked Sendable {
         return feedURLs
     }
 
+    var requestedFeedTokens: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return feedTokens
+    }
+
     var askedQuestions: [String] {
         lock.lock()
         defer { lock.unlock() }
         return askQuestions
     }
 
-    func fetchFeed(from url: URL) async throws -> FeedResponse {
+    var askedTokens: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return askTokens
+    }
+
+    func fetchFeed(from url: URL, token: String) async throws -> FeedResponse {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<FeedResponse, Error>) in
             self.register {
                 self.pendingFeeds.append(continuation)
                 self.feedURLs.append(url)
+                self.feedTokens.append(token)
             }
         }
     }
 
-    func askCoach(at url: URL, question: String) async throws -> CoachAskResponse {
+    func askCoach(at url: URL, question: String, token: String) async throws -> CoachAskResponse {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CoachAskResponse, Error>) in
             self.register {
                 self.pendingAsks.append(continuation)
                 self.askQuestions.append(question)
+                self.askTokens.append(token)
             }
         }
     }
@@ -188,6 +204,7 @@ func makeCoachAskResponse(question: String = "Should I run intervals today?") ->
 }
 
 private let defaultBase = TodayEndpoint.defaultBaseURL
+private let testToken = "test-token"
 private let feedURL = URL(string: "http://localhost:8000/feed")!
 private let askURL = URL(string: "http://localhost:8000/coach/ask")!
 
@@ -201,10 +218,11 @@ final class CoachViewModelTests: XCTestCase {
         let feed = makeCoachFeed()
         XCTAssertEqual(viewModel.state, .idle)
 
-        let task = Task { await viewModel.refresh(baseURL: defaultBase) }
+        let task = Task { await viewModel.refresh(baseURL: defaultBase, token: testToken) }
         await service.waitForCalls(1)
         XCTAssertEqual(viewModel.state, .loading)
         XCTAssertEqual(service.requestedFeedURLs, [feedURL])
+        XCTAssertEqual(service.requestedFeedTokens, [testToken])
 
         service.resumeNextFeed(with: .success(feed))
         await task.value
@@ -219,18 +237,19 @@ final class CoachViewModelTests: XCTestCase {
         let first = makeCoachFeed([makeCoachCard(id: 1)])
         let second = makeCoachFeed([makeCoachCard(id: 2), makeCoachCard(id: 1)])
 
-        let initial = Task { await viewModel.refresh(baseURL: defaultBase) }
+        let initial = Task { await viewModel.refresh(baseURL: defaultBase, token: testToken) }
         await service.waitForCalls(1)
         service.resumeNextFeed(with: .success(first))
         await initial.value
 
-        let reload = Task { await viewModel.refresh(baseURL: defaultBase) }
+        let reload = Task { await viewModel.refresh(baseURL: defaultBase, token: testToken) }
         await service.waitForCalls(2)
         XCTAssertEqual(viewModel.state, .loaded(first), "pull-to-refresh must not blank the cards")
 
         service.resumeNextFeed(with: .success(second))
         await reload.value
         XCTAssertEqual(viewModel.state, .loaded(second))
+        XCTAssertEqual(service.requestedFeedTokens, [testToken, testToken])
     }
 
     @MainActor
@@ -238,9 +257,10 @@ final class CoachViewModelTests: XCTestCase {
         let empty = makeCoachFeed([])
         let service = StubCoachService(feed: .success(empty))
         let viewModel = CoachViewModel(service: service)
-        await viewModel.refresh(baseURL: defaultBase)
+        await viewModel.refresh(baseURL: defaultBase, token: testToken)
         XCTAssertEqual(viewModel.state, .loaded(empty))
         XCTAssertEqual(viewModel.feed?.cards, [])
+        XCTAssertEqual(service.calls, [.feed(feedURL, token: testToken)])
     }
 
     @MainActor
@@ -248,7 +268,7 @@ final class CoachViewModelTests: XCTestCase {
         let service = StubCoachService(feed: .failure(CoachClientError.httpStatus(500, code: nil, detail: nil)))
         let viewModel = CoachViewModel(service: service)
 
-        await viewModel.refresh(baseURL: "http://192.168.1.42:8000/")
+        await viewModel.refresh(baseURL: "http://192.168.1.42:8000/", token: testToken)
 
         guard case .error(let message, let attemptedURL) = viewModel.state else {
             return XCTFail("expected error state, got \(viewModel.state)")
@@ -258,12 +278,28 @@ final class CoachViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testUnauthorizedErrorShowsTokenGuidance() async {
+        let service = StubCoachService(
+            feed: .failure(CoachClientError.httpStatus(401, code: nil, detail: "Not authenticated"))
+        )
+        let viewModel = CoachViewModel(service: service)
+
+        await viewModel.refresh(baseURL: defaultBase, token: "wrong-token")
+
+        guard case .error(let message, let attemptedURL) = viewModel.state else {
+            return XCTFail("expected error state, got \(viewModel.state)")
+        }
+        XCTAssertEqual(message, TodayClientError.unauthorizedMessage)
+        XCTAssertEqual(attemptedURL, feedURL.absoluteString)
+    }
+
+    @MainActor
     func testInvalidBaseURLErrorsWithoutCallingService() async {
         for bad in ["", "   ", "ftp://192.168.1.42:8000", "not a url", "http://"] {
             let service = StubCoachService()
             let viewModel = CoachViewModel(service: service)
 
-            await viewModel.refresh(baseURL: bad)
+            await viewModel.refresh(baseURL: bad, token: testToken)
 
             guard case .error(let message, let attemptedURL) = viewModel.state else {
                 XCTFail("expected error state for \(bad.debugDescription), got \(viewModel.state)")
@@ -280,15 +316,15 @@ final class CoachViewModelTests: XCTestCase {
         let feed = makeCoachFeed()
         let service = StubCoachService(feed: .success(feed))
         let viewModel = CoachViewModel(service: service)
-        await viewModel.refresh(baseURL: defaultBase)
+        await viewModel.refresh(baseURL: defaultBase, token: testToken)
         XCTAssertEqual(viewModel.state, .loaded(feed))
 
         service.feedResult = .failure(CancellationError())
-        await viewModel.refresh(baseURL: defaultBase)
+        await viewModel.refresh(baseURL: defaultBase, token: testToken)
         XCTAssertEqual(viewModel.state, .loaded(feed))
 
         service.feedResult = .failure(URLError(.cancelled))
-        await viewModel.refresh(baseURL: defaultBase)
+        await viewModel.refresh(baseURL: defaultBase, token: testToken)
         XCTAssertEqual(viewModel.state, .loaded(feed))
         XCTAssertEqual(service.calls.count, 3)
     }
@@ -297,7 +333,7 @@ final class CoachViewModelTests: XCTestCase {
     func testCancelledInitialLoadDoesNotStickInLoading() async {
         let service = StubCoachService(feed: .failure(CancellationError()))
         let viewModel = CoachViewModel(service: service)
-        await viewModel.refresh(baseURL: defaultBase)
+        await viewModel.refresh(baseURL: defaultBase, token: testToken)
         XCTAssertEqual(viewModel.state, .idle)
     }
 
@@ -311,11 +347,11 @@ final class CoachViewModelTests: XCTestCase {
         viewModel.questionText = "  Should I run intervals today?  "
         XCTAssertTrue(viewModel.canSubmitQuestion)
 
-        await viewModel.submitQuestion(baseURL: defaultBase)
+        await viewModel.submitQuestion(baseURL: defaultBase, token: testToken)
 
         XCTAssertEqual(service.calls, [
-            .ask(askURL, "Should I run intervals today?"),
-            .feed(feedURL),
+            .ask(askURL, "Should I run intervals today?", token: testToken),
+            .feed(feedURL, token: testToken),
         ])
         XCTAssertEqual(viewModel.questionText, "")
         XCTAssertFalse(viewModel.isSubmittingQuestion)
@@ -329,19 +365,21 @@ final class CoachViewModelTests: XCTestCase {
         let viewModel = CoachViewModel(service: service)
         viewModel.questionText = "Rest day?"
 
-        let task = Task { await viewModel.submitQuestion(baseURL: defaultBase) }
+        let task = Task { await viewModel.submitQuestion(baseURL: defaultBase, token: testToken) }
         await service.waitForCalls(1)
         XCTAssertTrue(viewModel.isSubmittingQuestion)
         XCTAssertFalse(viewModel.canSubmitQuestion)
         XCTAssertEqual(service.askedQuestions, ["Rest day?"])
+        XCTAssertEqual(service.askedTokens, [testToken])
 
         // A second submit while in flight is a no-op.
-        await viewModel.submitQuestion(baseURL: defaultBase)
+        await viewModel.submitQuestion(baseURL: defaultBase, token: testToken)
         XCTAssertEqual(service.askedQuestions, ["Rest day?"])
 
         service.resumeNextAsk(with: .success(makeCoachAskResponse(question: "Rest day?")))
         await service.waitForCalls(2)
         XCTAssertFalse(viewModel.isSubmittingQuestion)
+        XCTAssertEqual(service.requestedFeedTokens, [testToken])
         service.resumeNextFeed(with: .success(makeCoachFeed()))
         await task.value
         XCTAssertEqual(viewModel.questionText, "")
@@ -355,7 +393,7 @@ final class CoachViewModelTests: XCTestCase {
             viewModel.questionText = blank
             XCTAssertFalse(viewModel.canSubmitQuestion)
 
-            await viewModel.submitQuestion(baseURL: defaultBase)
+            await viewModel.submitQuestion(baseURL: defaultBase, token: testToken)
 
             XCTAssertTrue(service.calls.isEmpty)
             XCTAssertEqual(viewModel.questionText, blank)
@@ -379,9 +417,12 @@ final class CoachViewModelTests: XCTestCase {
         let viewModel = CoachViewModel(service: service)
         viewModel.questionText = "One more?"
 
-        await viewModel.submitQuestion(baseURL: defaultBase)
+        await viewModel.submitQuestion(baseURL: defaultBase, token: testToken)
 
-        XCTAssertEqual(service.calls, [.ask(askURL, "One more?"), .feed(feedURL)])
+        XCTAssertEqual(service.calls, [
+            .ask(askURL, "One more?", token: testToken),
+            .feed(feedURL, token: testToken),
+        ])
         XCTAssertNotNil(viewModel.askErrorMessage)
         let message = viewModel.askErrorMessage ?? ""
         XCTAssertTrue(message.lowercased().contains("budget"), message)
@@ -405,9 +446,9 @@ final class CoachViewModelTests: XCTestCase {
             let viewModel = CoachViewModel(service: service)
             viewModel.questionText = "Hi?"
 
-            await viewModel.submitQuestion(baseURL: defaultBase)
+            await viewModel.submitQuestion(baseURL: defaultBase, token: testToken)
 
-            XCTAssertEqual(service.calls, [.ask(askURL, "Hi?")], "\(error)")
+            XCTAssertEqual(service.calls, [.ask(askURL, "Hi?", token: testToken)], "\(error)")
             XCTAssertNotNil(viewModel.askErrorMessage)
             XCTAssertEqual(viewModel.questionText, "Hi?")
             XCTAssertEqual(viewModel.state, .idle)
@@ -419,7 +460,7 @@ final class CoachViewModelTests: XCTestCase {
         let service = StubCoachService(ask: .failure(CancellationError()))
         let viewModel = CoachViewModel(service: service)
         viewModel.questionText = "Hi?"
-        await viewModel.submitQuestion(baseURL: defaultBase)
+        await viewModel.submitQuestion(baseURL: defaultBase, token: testToken)
         XCTAssertNil(viewModel.askErrorMessage)
         XCTAssertFalse(viewModel.isSubmittingQuestion)
         XCTAssertEqual(viewModel.questionText, "Hi?")
@@ -430,9 +471,76 @@ final class CoachViewModelTests: XCTestCase {
         let service = StubCoachService()
         let viewModel = CoachViewModel(service: service)
         viewModel.questionText = "Hi?"
-        await viewModel.submitQuestion(baseURL: "ftp://nope")
+        await viewModel.submitQuestion(baseURL: "ftp://nope", token: testToken)
         XCTAssertTrue(service.calls.isEmpty)
         XCTAssertNotNil(viewModel.askErrorMessage)
+    }
+}
+
+// MARK: - Requests & bearer auth
+
+final class CoachRequestTests: XCTestCase {
+    private let feedEndpoint = URL(string: "https://mac.tailnet.ts.net/feed")!
+    private let askEndpoint = URL(string: "https://mac.tailnet.ts.net/coach/ask")!
+
+    func testBearerHeaderAttachedWhenTokenPresent() throws {
+        let feedRequest = URLSessionCoachClient.makeFeedRequest(url: feedEndpoint, token: "abc123")
+        XCTAssertEqual(feedRequest.httpMethod, "GET")
+        XCTAssertEqual(feedRequest.value(forHTTPHeaderField: "Authorization"), "Bearer abc123")
+        XCTAssertEqual(feedRequest.value(forHTTPHeaderField: "Accept"), "application/json")
+        XCTAssertNil(feedRequest.value(forHTTPHeaderField: "Content-Type"))
+        XCTAssertNil(feedRequest.httpBody)
+        XCTAssertEqual(feedRequest.timeoutInterval, 10)
+        XCTAssertEqual(feedRequest.cachePolicy, .reloadIgnoringLocalCacheData)
+
+        let askRequest = try URLSessionCoachClient.makeAskRequest(
+            url: askEndpoint,
+            question: "Should I run today?",
+            token: "abc123"
+        )
+        XCTAssertEqual(askRequest.httpMethod, "POST")
+        XCTAssertEqual(askRequest.value(forHTTPHeaderField: "Authorization"), "Bearer abc123")
+        XCTAssertEqual(askRequest.value(forHTTPHeaderField: "Accept"), "application/json")
+        XCTAssertEqual(askRequest.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(askRequest.timeoutInterval, 90)
+        XCTAssertEqual(askRequest.cachePolicy, .reloadIgnoringLocalCacheData)
+        let body = try XCTUnwrap(askRequest.httpBody)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(object["question"] as? String, "Should I run today?")
+    }
+
+    func testBearerTokenIsTrimmed() throws {
+        let feedRequest = URLSessionCoachClient.makeFeedRequest(url: feedEndpoint, token: "  abc123 \n")
+        XCTAssertEqual(feedRequest.value(forHTTPHeaderField: "Authorization"), "Bearer abc123")
+
+        let askRequest = try URLSessionCoachClient.makeAskRequest(
+            url: askEndpoint,
+            question: "Rest day?",
+            token: "\t abc123 \n"
+        )
+        XCTAssertEqual(askRequest.value(forHTTPHeaderField: "Authorization"), "Bearer abc123")
+    }
+
+    func testNoAuthorizationHeaderForBlankToken() throws {
+        for blank in ["", "   ", "\n\t "] {
+            let feedRequest = URLSessionCoachClient.makeFeedRequest(url: feedEndpoint, token: blank)
+            XCTAssertNil(feedRequest.value(forHTTPHeaderField: "Authorization"), blank.debugDescription)
+
+            let askRequest = try URLSessionCoachClient.makeAskRequest(
+                url: askEndpoint,
+                question: "Rest day?",
+                token: blank
+            )
+            XCTAssertNil(askRequest.value(forHTTPHeaderField: "Authorization"), blank.debugDescription)
+        }
+    }
+
+    func testUnauthorizedErrorMessage() {
+        let withDetail = CoachClientError.httpStatus(401, code: nil, detail: "Not authenticated")
+        let withoutDetail = CoachClientError.httpStatus(401, code: nil, detail: nil)
+        XCTAssertEqual(withDetail.errorDescription, TodayClientError.unauthorizedMessage)
+        XCTAssertEqual(withoutDetail.errorDescription, TodayClientError.unauthorizedMessage)
+        XCTAssertEqual(CoachViewModel.message(for: withDetail), TodayClientError.unauthorizedMessage)
     }
 }
 

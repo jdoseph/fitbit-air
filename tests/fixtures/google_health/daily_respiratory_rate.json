@@ -1,0 +1,12 @@
+{
+  "dataPoints": [
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-01", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 1 }, "breathsPerMinute": 14.4 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-02", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 2 }, "breathsPerMinute": 14.2 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-03", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 3 }, "breathsPerMinute": 14.8 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-04", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 4 }, "breathsPerMinute": 14.5 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-05", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 5 }, "breathsPerMinute": 15.0 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-06", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 6 }, "breathsPerMinute": 14.7 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-07", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 7 }, "breathsPerMinute": 14.3 } },
+    { "dataPointName": "users/me/dataTypes/daily-respiratory-rate/dataPoints/2026-03-08", "dailyRespiratoryRate": { "date": { "year": 2026, "month": 3, "day": 8 }, "breathsPerMinute": 14.6 } }
+  ]
+}

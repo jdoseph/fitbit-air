@@ -42,12 +42,12 @@ final class CoachViewModel: ObservableObject {
         !trimmedQuestion.isEmpty && !isSubmittingQuestion
     }
 
-    /// Loads `GET /feed` from `baseURL`.
+    /// Loads `GET /feed` from `baseURL`, sending `token` as a bearer token when non-blank.
     ///
     /// - Existing `.loaded` cards stay visible while reloading (pull-to-refresh).
     /// - Cancellation (`CancellationError` / `URLError.cancelled`) never clobbers the
     ///   previous state; a cancelled first load falls back to the pre-load state.
-    func refresh(baseURL: String) async {
+    func refresh(baseURL: String, token: String = "") async {
         let url: URL
         do {
             url = try CoachEndpoint.feedURL(baseURL: baseURL)
@@ -62,7 +62,7 @@ final class CoachViewModel: ObservableObject {
         }
 
         do {
-            let feed = try await service.fetchFeed(from: url)
+            let feed = try await service.fetchFeed(from: url, token: token)
             state = .loaded(feed)
         } catch {
             if Self.isCancellation(error) {
@@ -75,10 +75,11 @@ final class CoachViewModel: ObservableObject {
         }
     }
 
-    /// Posts the trimmed question to `POST /coach/ask`; on success clears the input and
-    /// refreshes the feed. A `429 monthly_budget_reached` shows the error AND refreshes the
-    /// feed so the newly created paused card appears immediately.
-    func submitQuestion(baseURL: String) async {
+    /// Posts the trimmed question to `POST /coach/ask`, sending `token` as a bearer token
+    /// when non-blank; on success clears the input and refreshes the feed. A `429
+    /// monthly_budget_reached` shows the error AND refreshes the feed so the newly created
+    /// paused card appears immediately.
+    func submitQuestion(baseURL: String, token: String = "") async {
         let question = trimmedQuestion
         guard !question.isEmpty, !isSubmittingQuestion else { return }
 
@@ -93,10 +94,10 @@ final class CoachViewModel: ObservableObject {
         isSubmittingQuestion = true
         askErrorMessage = nil
         do {
-            _ = try await service.askCoach(at: url, question: question)
+            _ = try await service.askCoach(at: url, question: question, token: token)
             isSubmittingQuestion = false
             questionText = ""
-            await refresh(baseURL: baseURL)
+            await refresh(baseURL: baseURL, token: token)
         } catch {
             isSubmittingQuestion = false
             if Self.isCancellation(error) {
@@ -104,7 +105,7 @@ final class CoachViewModel: ObservableObject {
             }
             askErrorMessage = Self.message(for: error)
             if let clientError = error as? CoachClientError, clientError.isMonthlyBudgetReached {
-                await refresh(baseURL: baseURL)
+                await refresh(baseURL: baseURL, token: token)
             }
         }
     }

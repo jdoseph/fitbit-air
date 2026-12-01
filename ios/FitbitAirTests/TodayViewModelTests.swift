@@ -4,11 +4,12 @@ import XCTest
 
 // MARK: - Test doubles (no URLSession, no network)
 
-/// Returns a configurable canned result immediately and records requested URLs.
+/// Returns a configurable canned result immediately and records requested URLs and tokens.
 final class StubFetcher: TodayFetching, @unchecked Sendable {
     private let lock = NSLock()
     private var storedResult: Result<TodayResponse, Error>
     private var storedURLs: [URL] = []
+    private var storedTokens: [String] = []
 
     init(_ result: Result<TodayResponse, Error>) {
         storedResult = result
@@ -23,13 +24,18 @@ final class StubFetcher: TodayFetching, @unchecked Sendable {
         locked { storedURLs }
     }
 
-    func fetchToday(from url: URL) async throws -> TodayResponse {
-        try record(url).get()
+    var requestedTokens: [String] {
+        locked { storedTokens }
     }
 
-    private func record(_ url: URL) -> Result<TodayResponse, Error> {
+    func fetchToday(from url: URL, token: String) async throws -> TodayResponse {
+        try record(url, token: token).get()
+    }
+
+    private func record(_ url: URL, token: String) -> Result<TodayResponse, Error> {
         locked {
             storedURLs.append(url)
+            storedTokens.append(token)
             return storedResult
         }
     }
@@ -47,6 +53,7 @@ final class SuspendingFetcher: TodayFetching, @unchecked Sendable {
     private let lock = NSLock()
     private var pending: [CheckedContinuation<TodayResponse, Error>] = []
     private var urls: [URL] = []
+    private var tokens: [String] = []
     private var callWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
     var requestedURLs: [URL] {
@@ -55,9 +62,15 @@ final class SuspendingFetcher: TodayFetching, @unchecked Sendable {
         return urls
     }
 
-    func fetchToday(from url: URL) async throws -> TodayResponse {
+    var requestedTokens: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return tokens
+    }
+
+    func fetchToday(from url: URL, token: String) async throws -> TodayResponse {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<TodayResponse, Error>) in
-            self.register(continuation, url: url)
+            self.register(continuation, url: url, token: token)
         }
     }
 
@@ -76,10 +89,11 @@ final class SuspendingFetcher: TodayFetching, @unchecked Sendable {
         continuation?.resume(with: result)
     }
 
-    private func register(_ continuation: CheckedContinuation<TodayResponse, Error>, url: URL) {
+    private func register(_ continuation: CheckedContinuation<TodayResponse, Error>, url: URL, token: String) {
         lock.lock()
         pending.append(continuation)
         urls.append(url)
+        tokens.append(token)
         let callCount = urls.count
         let ready = callWaiters.filter { $0.count <= callCount }
         callWaiters.removeAll { $0.count <= callCount }
@@ -125,6 +139,7 @@ final class TodayViewModelTests: XCTestCase {
         await fetcher.waitForCalls(1)
         XCTAssertEqual(viewModel.state, .loading)
         XCTAssertEqual(fetcher.requestedURLs.map(\.absoluteString), ["http://localhost:8000/today"])
+        XCTAssertEqual(fetcher.requestedTokens, [""])
 
         fetcher.resumeNext(with: .success(response))
         await task.value

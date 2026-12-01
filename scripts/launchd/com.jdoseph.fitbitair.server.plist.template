@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Rendered by scripts/install-launchagent.sh. Contains no secrets: the API token lives in __ENV_FILE__. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jdoseph.fitbitair.server</string>
+
+  <!-- launchd's PATH excludes uv, so run the uv-synced venv console script by absolute path. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>__VENV_BIN__/fitbit-air-serve</string>
+    <string>--env-file</string>
+    <string>__ENV_FILE__</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__REPO_DIR__</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>StandardOutPath</key>
+  <string>__LOG_DIR__/server.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG_DIR__/server.err.log</string>
+</dict>
+</plist>

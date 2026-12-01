@@ -37,6 +37,9 @@ enum CoachClientError: Error, Equatable, LocalizedError {
             case CoachErrorCode.upstreamError:
                 return "The coach service is unavailable right now. Try again shortly."
             default:
+                if status == 401 {
+                    return TodayClientError.unauthorizedMessage
+                }
                 if let detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     return "The server returned HTTP \(status): \(detail)"
                 }
@@ -95,8 +98,8 @@ enum CoachEndpoint {
 
 /// Abstraction over the network so the view model can be tested without `URLSession`.
 protocol CoachService: Sendable {
-    func fetchFeed(from url: URL) async throws -> FeedResponse
-    func askCoach(at url: URL, question: String) async throws -> CoachAskResponse
+    func fetchFeed(from url: URL, token: String) async throws -> FeedResponse
+    func askCoach(at url: URL, question: String, token: String) async throws -> CoachAskResponse
 }
 
 /// Production client backed by `URLSession`.
@@ -106,26 +109,33 @@ struct URLSessionCoachClient: CoachService {
     /// Asking runs a model call on the backend, so allow more time.
     var askTimeout: TimeInterval = 90
 
-    func fetchFeed(from url: URL) async throws -> FeedResponse {
-        var request = URLRequest(
-            url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: feedTimeout
-        )
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+    /// Builds a `GET /feed` request, attaching `Authorization: Bearer <token>` when the trimmed token is non-empty.
+    static func makeFeedRequest(url: URL, token: String, timeout: TimeInterval = 10) -> URLRequest {
+        var request = URLSessionTodayClient.makeRequest(url: url, method: "GET", token: token)
+        request.timeoutInterval = timeout
+        return request
+    }
+
+    /// Builds a `POST /coach/ask` request, attaching `Authorization: Bearer <token>` when the trimmed token is non-empty.
+    static func makeAskRequest(
+        url: URL,
+        question: String,
+        token: String,
+        timeout: TimeInterval = 90
+    ) throws -> URLRequest {
+        let body = try JSONEncoder().encode(CoachAskRequest(question: question))
+        var request = URLSessionTodayClient.makeRequest(url: url, method: "POST", token: token, body: body)
+        request.timeoutInterval = timeout
+        return request
+    }
+
+    func fetchFeed(from url: URL, token: String) async throws -> FeedResponse {
+        let request = Self.makeFeedRequest(url: url, token: token, timeout: feedTimeout)
         return try await send(request, as: FeedResponse.self)
     }
 
-    func askCoach(at url: URL, question: String) async throws -> CoachAskResponse {
-        var request = URLRequest(
-            url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: askTimeout
-        )
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(CoachAskRequest(question: question))
+    func askCoach(at url: URL, question: String, token: String) async throws -> CoachAskResponse {
+        let request = try Self.makeAskRequest(url: url, question: question, token: token, timeout: askTimeout)
         return try await send(request, as: CoachAskResponse.self)
     }
 

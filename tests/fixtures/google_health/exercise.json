@@ -1,0 +1,28 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/me/dataTypes/exercise/dataPoints/ex-2026-03-06-ride",
+      "exercise": {
+        "interval": { "startTime": "2026-03-06T22:00:00Z", "startUtcOffset": "-21600s", "endTime": "2026-03-06T22:40:00Z", "endUtcOffset": "-21600s" },
+        "exerciseType": "CYCLING", "activeDuration": "2400s", "displayName": "Ride",
+        "metricsSummary": { "caloriesKcal": 390, "distanceMillimeters": 16500000, "averageHeartRateBeatsPerMinute": "145", "activeZoneMinutes": "58" }
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/exercise/dataPoints/ex-2026-03-08-run",
+      "exercise": {
+        "interval": { "startTime": "2026-03-08T13:00:00Z", "startUtcOffset": "-18000s", "endTime": "2026-03-08T13:50:00Z", "endUtcOffset": "-18000s" },
+        "exerciseType": "RUNNING", "activeDuration": "2700s", "displayName": "Run",
+        "metricsSummary": { "caloriesKcal": 520, "distanceMillimeters": 7800000, "steps": "7200", "averageHeartRateBeatsPerMinute": "163", "activeZoneMinutes": "82" }
+      }
+    },
+    {
+      "dataPointName": "users/me/dataTypes/exercise/dataPoints/ex-2026-03-08-walk",
+      "exercise": {
+        "interval": { "startTime": "2026-03-09T00:00:00Z", "startUtcOffset": "-18000s", "endTime": "2026-03-09T00:30:00Z", "endUtcOffset": "-18000s" },
+        "exerciseType": "WALKING", "displayName": "Evening Walk",
+        "metricsSummary": { "caloriesKcal": 145, "distanceMillimeters": 2400000, "steps": "3100" }
+      }
+    }
+  ]
+}

@@ -7,16 +7,18 @@ requires-python = ">=3.13"
 dependencies = [
     "anthropic",
     "fastapi",
+    "httpx",
     "uvicorn",
 ]
 
 [project.scripts]
 fitbit-air-seed = "fitbit_air.seed:main"
+fitbit-air-serve = "fitbit_air.server:main"
+fitbit-air-sync = "fitbit_air.google_health_sync:main"
 
 [dependency-groups]
 dev = [
     "pytest",
-    "httpx",
 ]
 
 [build-system]

@@ -5,6 +5,7 @@ import UIKit
 /// budget-paused cards. Pull-only: nothing is pushed to the device.
 struct CoachView: View {
     @AppStorage("backendBaseURL") private var backendBaseURL: String = TodayEndpoint.defaultBaseURL
+    @AppStorage("backendAPIToken") private var backendAPIToken: String = ""
     @StateObject private var viewModel = CoachViewModel()
     @State private var isShowingSettings = false
 
@@ -13,14 +14,14 @@ struct CoachView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     AskBox(viewModel: viewModel) {
-                        Task { await viewModel.submitQuestion(baseURL: backendBaseURL) }
+                        Task { await viewModel.submitQuestion(baseURL: backendBaseURL, token: backendAPIToken) }
                     }
                     content
                 }
                 .padding()
             }
             .refreshable {
-                await viewModel.refresh(baseURL: backendBaseURL)
+                await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("Coach")
@@ -35,13 +36,13 @@ struct CoachView: View {
                 }
             }
             .sheet(isPresented: $isShowingSettings) {
-                SettingsSheet(backendBaseURL: $backendBaseURL) { savedURL in
-                    Task { await viewModel.refresh(baseURL: savedURL) }
+                SettingsSheet(backendBaseURL: $backendBaseURL, apiToken: $backendAPIToken) { savedURL, savedToken in
+                    Task { await viewModel.refresh(baseURL: savedURL, token: savedToken) }
                 }
             }
             .task {
                 if case .idle = viewModel.state {
-                    await viewModel.refresh(baseURL: backendBaseURL)
+                    await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken)
                 }
             }
         }
@@ -60,7 +61,7 @@ struct CoachView: View {
                 message: message,
                 attemptedURL: attemptedURL,
                 onRetry: {
-                    Task { await viewModel.refresh(baseURL: backendBaseURL) }
+                    Task { await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken) }
                 },
                 onOpenSettings: {
                     isShowingSettings = true

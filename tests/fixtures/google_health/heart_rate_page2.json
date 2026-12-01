@@ -1,0 +1,9 @@
+{
+  "dataPoints": [
+    { "dataPointName": "users/me/dataTypes/heart-rate/dataPoints/hr-8", "heartRate": { "sampleTime": { "physicalTime": "2026-03-09T00:05:00Z", "utcOffset": "-18000s" }, "beatsPerMinute": "104" } },
+    { "dataPointName": "users/me/dataTypes/heart-rate/dataPoints/hr-9", "heartRate": { "sampleTime": { "physicalTime": "2026-03-09T00:12:00Z", "utcOffset": "-18000s" }, "beatsPerMinute": "108" } },
+    { "dataPointName": "users/me/dataTypes/heart-rate/dataPoints/hr-10", "heartRate": { "sampleTime": { "physicalTime": "2026-03-09T00:20:00Z", "utcOffset": "-18000s" }, "beatsPerMinute": "114" } },
+    { "dataPointName": "users/me/dataTypes/heart-rate/dataPoints/hr-11", "heartRate": { "sampleTime": { "physicalTime": "2026-03-09T00:28:00Z", "utcOffset": "-18000s" }, "beatsPerMinute": "110" } },
+    { "dataPointName": "users/me/dataTypes/heart-rate/dataPoints/hr-12", "heartRate": { "sampleTime": { "physicalTime": "2026-03-09T04:30:00Z", "utcOffset": "-18000s" }, "beatsPerMinute": "58" } }
+  ]
+}
