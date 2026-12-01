@@ -222,3 +222,8 @@ def status(db_path: Annotated[str, Depends(get_db_path)]) -> StatusResponse:
             freshness=compute_freshness(conn, now=now),
             jobs=[job_status_out(s) for s in list_job_states(conn)],
         )
+
+
+from fitbit_air.journal_api import router as journal_router
+
+app.include_router(journal_router)

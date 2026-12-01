@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-from fitbit_air import config, db
+from fitbit_air import config, db, journal_db
 from fitbit_air.models import SeedSummary
 from fitbit_air.timeutil import today_chicago
 
@@ -105,6 +105,9 @@ def seed_database(
                     commit=False,
                 )
                 workout_rows += 1
+
+        # Slice 7: deterministic journal check-ins (no rng draws; same transaction).
+        journal_db.seed_journal(conn, start_date=start_date, days=days, commit=False)
 
     return SeedSummary(
         db_path=Path(db_path),
