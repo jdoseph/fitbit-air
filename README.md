@@ -352,11 +352,53 @@ uv run fitbit-air-sync
 # Sync a specific inclusive America/Chicago date range:
 uv run fitbit-air-sync --from 2026-03-01 --to 2026-03-08
 
+# Re-sync the last N days ending today (or ending --to); can't be combined with --from:
+uv run fitbit-air-sync --days 30
+
 # Preview fetched counts and workout strain without modifying SQLite:
 uv run fitbit-air-sync --dry-run
 ```
 
-You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--from`, `--to`, `--dry-run`, `--token-path`).
+You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--days`, `--from`, `--to`, `--dry-run`, `--token-path`).
+
+### 4b. Switch from sample data to your real history
+
+If you ran `fitbit-air-seed` before connecting Google Health, the fake sample days stay in the database:
+a normal sync only looks back 14 days and never removes the sample workouts. They skew the 28-day
+training-load (ACWR) baseline and the 30-day Recovery and vitals baselines. `fitbit-air-reset` fixes that:
+
+```bash
+# Preview: what would be cleared and fetched. Changes nothing, makes no backup.
+uv run fitbit-air-reset --dry-run
+
+# Back up, clear all wearable data, then pull the last 60 days from Google Health:
+uv run fitbit-air-reset
+
+# Pull a different amount of history (or use --from YYYY-MM-DD [--to YYYY-MM-DD]):
+uv run fitbit-air-reset --days 90
+
+# Also clear your journal check-ins (kept by default; Google Health can't restore them):
+uv run fitbit-air-reset --clear-journal
+
+# Only clear, without contacting Google (no sign-in needed):
+uv run fitbit-air-reset --clear-only
+```
+
+What it does, in order:
+
+1. Checks your Google sign-in first. If it's missing or expired, it exits with code `3` and changes nothing.
+2. Backs up the database to `~/.local/share/fitbit-air/backups/` (or `$FITBIT_AIR_BACKUP_DIR`, or
+   `--backup-dir PATH`) and prints the backup path. Skip it with `--no-backup`.
+3. Deletes every row in the wearable tables: sleep, sleep stages, resting HR, HRV, respiratory rate, SpO2,
+   skin temperature, steps/AZM, heart-rate samples, workouts, and the per-type sync cursors.
+4. Syncs the chosen window from Google Health.
+
+It never touches your profile (max HR, resting HR, sleep need), coach goals/plans/notes/feed, the coach
+API budget ledger, job history, or the journal habit list.
+
+If the sync fails after the clear, the command prints the backup path and the exact
+`uv run fitbit-air-sync --from ... --to ...` command that finishes the backfill without clearing again.
+Restore the backup instead by stopping the server and copying the backup file over `$FITBIT_AIR_DB`.
 
 ### 5. Weekly re-authorization
 
