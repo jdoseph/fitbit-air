@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
 
-from fitbit_air import config, db, sleep_vitals_db
+from fitbit_air import config, db, journal_db, sleep_vitals_db
 from fitbit_air.models import SeedSummary
 from fitbit_air.timeutil import today_chicago
 
@@ -111,6 +111,9 @@ def seed_database(
         # Slice 5: stages + nightly vitals from an isolated RNG (Slice 1 rows unchanged).
         sleep_vitals_db.clear_sleep_vitals_tables(conn, commit=False)
         sleep_vitals_db.seed_sleep_vitals(conn, seeded_nights, seed=seed, commit=False)
+
+        # Slice 7: deterministic journal check-ins (no rng draws; same transaction).
+        journal_db.seed_journal(conn, start_date=start_date, days=days, commit=False)
 
     return SeedSummary(
         db_path=Path(db_path),

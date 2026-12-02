@@ -19,7 +19,13 @@ def test_migration_file_present() -> None:
     assert "004_google_health" in stems
     assert "005_sleep_vitals" in stems
     assert "006_coach_feed" in stems
-    assert stems.index("004_google_health") < stems.index("005_sleep_vitals") < stems.index("006_coach_feed")
+    assert "007_journal" in stems
+    assert (
+        stems.index("004_google_health")
+        < stems.index("005_sleep_vitals")
+        < stems.index("006_coach_feed")
+        < stems.index("007_journal")
+    )
 
 
 def test_init_db_creates_slice3_tables(tmp_path) -> None:
@@ -31,7 +37,13 @@ def test_init_db_creates_slice3_tables(tmp_path) -> None:
         for name in ("user_profile", "daily_sleep", "daily_rhr", "daily_hrv", "workouts"):
             assert name in names
         versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations")]
-        for version in ("003_local_server", "004_google_health", "005_sleep_vitals", "006_coach_feed"):
+        for version in (
+            "003_local_server",
+            "004_google_health",
+            "005_sleep_vitals",
+            "006_coach_feed",
+            "007_journal",
+        ):
             assert version in versions
         applied_at = conn.execute(
             "SELECT applied_at FROM schema_migrations WHERE version = '003_local_server'"
@@ -99,6 +111,7 @@ def test_migrates_pre_slice3_database(tmp_path) -> None:
             "004_google_health",
             "005_sleep_vitals",
             "006_coach_feed",
+            "007_journal",
         ]
         assert {"job_state", "job_runs", "schema_migrations"} <= _tables(raw)
         assert raw.execute("SELECT rhr_bpm FROM daily_rhr").fetchone()[0] == 52.0

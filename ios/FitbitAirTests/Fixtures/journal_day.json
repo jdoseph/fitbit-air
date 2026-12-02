@@ -1,0 +1,85 @@
+{
+  "date": "2026-03-01",
+  "entries": [
+    {
+      "tag_id": 1,
+      "tag_slug": "alcohol",
+      "display_name": "Alcohol",
+      "sort_order": 10,
+      "value": null,
+      "logged_at": null
+    },
+    {
+      "tag_id": 2,
+      "tag_slug": "late_caffeine",
+      "display_name": "Late Caffeine",
+      "sort_order": 20,
+      "value": null,
+      "logged_at": null
+    },
+    {
+      "tag_id": 3,
+      "tag_slug": "late_meal",
+      "display_name": "Late Meal",
+      "sort_order": 30,
+      "value": false,
+      "logged_at": "2026-03-01T14:00:00Z"
+    },
+    {
+      "tag_id": 4,
+      "tag_slug": "screens_before_bed",
+      "display_name": "Screens Before Bed",
+      "sort_order": 40,
+      "value": true,
+      "logged_at": "2026-03-01T14:00:00Z"
+    },
+    {
+      "tag_id": 5,
+      "tag_slug": "magnesium",
+      "display_name": "Magnesium",
+      "sort_order": 50,
+      "value": null,
+      "logged_at": null
+    },
+    {
+      "tag_id": 6,
+      "tag_slug": "melatonin",
+      "display_name": "Melatonin",
+      "sort_order": 60,
+      "value": null,
+      "logged_at": null
+    },
+    {
+      "tag_id": 7,
+      "tag_slug": "reading_before_bed",
+      "display_name": "Reading Before Bed",
+      "sort_order": 70,
+      "value": true,
+      "logged_at": "2026-03-01T14:00:00Z"
+    },
+    {
+      "tag_id": 8,
+      "tag_slug": "stretching_mobility",
+      "display_name": "Stretching / Mobility",
+      "sort_order": 80,
+      "value": false,
+      "logged_at": "2026-03-01T14:00:00Z"
+    },
+    {
+      "tag_id": 9,
+      "tag_slug": "high_stress_day",
+      "display_name": "High Stress Day",
+      "sort_order": 90,
+      "value": null,
+      "logged_at": null
+    },
+    {
+      "tag_id": 10,
+      "tag_slug": "travel",
+      "display_name": "Travel",
+      "sort_order": 100,
+      "value": null,
+      "logged_at": null
+    }
+  ]
+}
