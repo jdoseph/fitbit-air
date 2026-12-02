@@ -192,6 +192,78 @@ class JobRunResult:
     error: str | None = None
 
 
+def record_job_run(
+    conn: sqlite3.Connection,
+    *,
+    job_name: str,
+    category: Category,
+    trigger: Trigger,
+    started_at: datetime,
+    finished_at: datetime,
+    status: Literal["ok", "error"],
+    error: str | None = None,
+    detail: str | None = None,
+    next_scheduled_at: datetime | None = None,
+    commit: bool = True,
+) -> JobRunResult:
+    """Append a ``job_runs`` row and upsert ``job_state`` for one finished run.
+
+    A success never clears the last error; an error never clears ``last_success_at`` (so a
+    failed sync keeps "Last synced"); ``next_scheduled_at=None`` keeps any existing slot.
+    """
+    started_iso = format_utc_iso(started_at)
+    finished_iso = format_utc_iso(finished_at)
+    next_iso = None if next_scheduled_at is None else format_utc_iso(next_scheduled_at)
+    ok = status == "ok"
+
+    def write() -> None:
+        conn.execute(
+            "INSERT INTO job_runs (job_name, trigger, started_at, finished_at, status, error, detail) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (job_name, trigger, started_iso, finished_iso, status, error, detail),
+        )
+        conn.execute(
+            """
+            INSERT INTO job_state (job_name, category, last_attempt_at, last_success_at,
+                                   last_error_at, last_error, last_status, next_scheduled_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (job_name) DO UPDATE SET
+                category = excluded.category,
+                last_attempt_at = excluded.last_attempt_at,
+                last_success_at = COALESCE(excluded.last_success_at, job_state.last_success_at),
+                last_error_at = COALESCE(excluded.last_error_at, job_state.last_error_at),
+                last_error = COALESCE(excluded.last_error, job_state.last_error),
+                last_status = excluded.last_status,
+                next_scheduled_at = COALESCE(excluded.next_scheduled_at, job_state.next_scheduled_at)
+            """,
+            (
+                job_name,
+                category,
+                started_iso,
+                finished_iso if ok else None,
+                None if ok else finished_iso,
+                None if ok else error,
+                status,
+                next_iso,
+            ),
+        )
+
+    if commit:
+        with conn:
+            write()
+    else:
+        write()
+    return JobRunResult(
+        job_name=job_name,
+        trigger=trigger,
+        status=status,
+        started_at=started_iso,
+        finished_at=finished_iso,
+        detail=detail,
+        error=error,
+    )
+
+
 # --- Runner ---------------------------------------------------------------------------
 
 
@@ -236,7 +308,6 @@ class JobRunner:
 
     def _execute(self, job: JobDefinition, trigger: Trigger) -> JobRunResult:
         started = self._now()
-        started_iso = format_utc_iso(started)
         detail: str | None = None
         error: str | None = None
         try:
@@ -246,59 +317,23 @@ class JobRunner:
         except Exception as exc:  # noqa: BLE001 - a failing job must never crash the server
             error = f"{type(exc).__name__}: {exc}"
             log.exception("job %s failed (%s)", job.name, trigger)
-        finished_iso = format_utc_iso(self._now())
-        next_iso = format_utc_iso(job.schedule.next_slot_after(started))
         status: Literal["ok", "error"] = "ok" if error is None else "error"
 
         with closing(db.get_connection(self.db_path)) as conn:
-            conn.execute(
-                "INSERT INTO job_runs (job_name, trigger, started_at, finished_at, status, error, detail) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (job.name, trigger, started_iso, finished_iso, status, error, detail),
+            result = record_job_run(
+                conn,
+                job_name=job.name,
+                category=job.category,
+                trigger=trigger,
+                started_at=started,
+                finished_at=self._now(),
+                status=status,
+                error=error,
+                detail=detail,
+                next_scheduled_at=job.schedule.next_slot_after(started),
             )
-            if error is None:
-                conn.execute(
-                    """
-                    INSERT INTO job_state (job_name, category, last_attempt_at, last_success_at,
-                                           last_status, next_scheduled_at)
-                    VALUES (?, ?, ?, ?, 'ok', ?)
-                    ON CONFLICT (job_name) DO UPDATE SET
-                        category = excluded.category,
-                        last_attempt_at = excluded.last_attempt_at,
-                        last_success_at = excluded.last_success_at,
-                        last_status = 'ok',
-                        next_scheduled_at = excluded.next_scheduled_at
-                    """,
-                    (job.name, job.category, started_iso, finished_iso, next_iso),
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO job_state (job_name, category, last_attempt_at, last_error_at,
-                                           last_error, last_status, next_scheduled_at)
-                    VALUES (?, ?, ?, ?, ?, 'error', ?)
-                    ON CONFLICT (job_name) DO UPDATE SET
-                        category = excluded.category,
-                        last_attempt_at = excluded.last_attempt_at,
-                        last_error_at = excluded.last_error_at,
-                        last_error = excluded.last_error,
-                        last_status = 'error',
-                        next_scheduled_at = excluded.next_scheduled_at
-                    """,
-                    (job.name, job.category, started_iso, finished_iso, error, next_iso),
-                )
-            conn.commit()
-
         log.info("job %s %s (%s)", job.name, status, trigger)
-        return JobRunResult(
-            job_name=job.name,
-            trigger=trigger,
-            status=status,
-            started_at=started_iso,
-            finished_at=finished_iso,
-            detail=detail,
-            error=error,
-        )
+        return result
 
 
 class SchedulerThread(threading.Thread):
