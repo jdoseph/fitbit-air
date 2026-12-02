@@ -35,9 +35,10 @@ src/fitbit_air/
   google_health_sync.py                # Record manual google_health_sync runs in job_state + job_runs (with record_job & clock params)
 tests/
   test_manual_sync_freshness.py        # New: unit + API integration tests (strict Google Health v4 mock)
+  test_reset_and_backfill.py           # Update snapshot assertion: preserve sqlite_backup rows & expect google_health_sync after backfill
 ```
 
-**Explicitly untouched:** `ios/` (no iOS changes needed; `FreshnessInfo` already decodes `YYYY-MM-DDTHH:MM:SSZ`), `src/fitbit_air/migrations/` (no new migration; migrations remain `003..007`), `src/fitbit_air/api.py`, `src/fitbit_air/db.py`, `src/fitbit_air/scoring.py`, `src/fitbit_air/models.py`, `src/fitbit_air/google_health_client.py`, `src/fitbit_air/google_health_db.py`, `src/fitbit_air/server.py`.
+**Explicitly untouched:** `ios/` (no iOS changes needed; `FreshnessInfo` already decodes `YYYY-MM-DDTHH:MM:SSZ`), `src/fitbit_air/migrations/` (no new migration; migrations remain `003..007`), `src/fitbit_air/api.py`, `src/fitbit_air/db.py`, `src/fitbit_air/scoring.py`, `src/fitbit_air/models.py`, `src/fitbit_air/google_health_client.py`, `src/fitbit_air/google_health_db.py`, `src/fitbit_air/server.py`, `src/fitbit_air/reset.py`.
 
 ---
 
@@ -98,9 +99,9 @@ Behavior requirements:
 
 ---
 
-### 3. Parallel PR Merge Note (with `feature/reset-and-backfill`)
+### 3. Compatibility with `fitbit-air-reset` (`tests/test_reset_and_backfill.py`)
 
-`feature/reset-and-backfill` (Slice 1) is an open parallel branch whose `tests/test_reset_and_backfill.py` snapshots `job_state` and `job_runs` before calling `fitbit-air-reset` (which internally calls `run_google_health_sync`). Once both PRs converge on `main`, `fitbit-air-reset`'s backfill will also legitimately record a `google_health_sync` run (updating `"Last synced"` after a reset + backfill, which is desired!) while still preserving existing `sqlite_backup` rows in `job_state` and `job_runs`. When merging `main` into the later PR, update that test assertion to check that `sqlite_backup` rows are preserved and `google_health_sync` is recorded.
+PR #9 (`feature/reset-and-backfill`) is now merged into `main` and present on this branch. Because `fitbit-air-reset` internally calls `run_google_health_sync`, a reset + backfill will now legitimately record a `google_health_sync` run in `job_state` and `job_runs` (updating `"Last synced"` after backfill, which is desired!) while still preserving all pre-existing rows (e.g., `sqlite_backup`). Update `tests/test_reset_and_backfill.py` so `test_reset_replaces_all_sample_data_and_preserves_everything_else` checks that pre-existing `sqlite_backup` rows in `job_state`/`job_runs` are preserved AND that `google_health_sync` is recorded (while `--clear-only` and `--dry-run` still leave `job_state` and `job_runs` completely unchanged).
 
 ---
 
@@ -128,7 +129,8 @@ Every item below must be verified before approval:
 - [ ] **`record_job=False` skips job tracking:** Test proves `run_google_health_sync(..., record_job=False)` writes wearable data and `google_health_sync_state` as usual without writing to `job_state` or `job_runs` (ready for Slice 3's `JobRunner`).
 - [ ] **Invalid arguments do not record bogus runs:** Calling `run_google_health_sync` with invalid `start_date > end_date` or unknown `data_types` raises `ValueError` and writes nothing to `job_state` or `job_runs`.
 - [ ] **Strict Google Health v4 mock preserved:** All new sync tests use the strict v4 filter grammar (`>=` and `<` only) and `CivilDateTime` rollup validation from `tests/test_google_health_sync.py`.
-- [ ] **No unintended scope creep:** `ios/`, `src/fitbit_air/migrations/`, `src/fitbit_air/api.py`, `src/fitbit_air/db.py`, `src/fitbit_air/scoring.py`, `src/fitbit_air/models.py`, `src/fitbit_air/google_health_client.py`, `src/fitbit_air/google_health_db.py`, and `src/fitbit_air/server.py` are untouched; no secrets committed.
+- [ ] **`fitbit-air-reset` compatibility (`tests/test_reset_and_backfill.py`):** Existing `sqlite_backup` rows in `job_state` and `job_runs` are preserved after `fitbit-air-reset` backfill and `google_health_sync` is recorded; `--clear-only` and `--dry-run` leave `job_state` and `job_runs` untouched.
+- [ ] **No unintended scope creep:** `ios/`, `src/fitbit_air/migrations/`, `src/fitbit_air/api.py`, `src/fitbit_air/db.py`, `src/fitbit_air/scoring.py`, `src/fitbit_air/models.py`, `src/fitbit_air/google_health_client.py`, `src/fitbit_air/google_health_db.py`, `src/fitbit_air/server.py`, and `src/fitbit_air/reset.py` are untouched; no secrets committed.
 - [ ] **Docs updated:** `README.md` briefly notes under manual sync that a successful `fitbit-air-sync` updates `"Last synced"` in `/today`, `/status`, and the iPhone app (while `--dry-run` does not).
 - [ ] **Verification green:** `uv run pytest -q` passes with zero failures/skips in new tests, and GitHub Actions `test` and `build` checks are green.
 
