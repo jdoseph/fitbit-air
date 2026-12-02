@@ -965,6 +965,16 @@ def _parse_date(value: str) -> date:
         raise argparse.ArgumentTypeError(f"invalid date {value!r}; expected YYYY-MM-DD") from exc
 
 
+def _positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"invalid day count {value!r}; expected a positive integer")
+    return n
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fitbit-air-sync",
@@ -975,7 +985,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="SQLite path (default: $FITBIT_AIR_DB from the env file, else ~/.local/share/fitbit-air/fitbit_air.db)",
     )
-    parser.add_argument(
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument(
+        "--days",
+        type=_positive_int,
+        default=None,
+        help="inclusive America/Chicago lookback in days ending --to (mutually exclusive with --from)",
+    )
+    window.add_argument(
         "--from",
         dest="start_date",
         type=_parse_date,
@@ -1005,6 +1022,29 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def report_sync_error(prog: str, exc: BaseException | None, token_path: str | None, what: str = "sync") -> int:
+    """Print ``exc`` with the matching hint to stderr; return the CLI exit code."""
+    if isinstance(exc, GoogleOAuthNotConfiguredError):
+        # Re-authorizing cannot fix this: /auth/google/start needs the same client env vars.
+        print(f"{prog}: Google OAuth client is not configured: {exc}", file=sys.stderr)
+        print(f"{prog}: {NOT_CONFIGURED_CLI_HINT}", file=sys.stderr)
+        return 3
+    if isinstance(exc, GoogleAuthError):
+        print(f"{prog}: Google authorization required: {exc}", file=sys.stderr)
+        print(
+            f"{prog}: token file: {resolve_token_path(token_path)}. "
+            "Open /auth/google/start to re-authorize (needed weekly in GCP Testing mode).",
+            file=sys.stderr,
+        )
+        return 3
+    if isinstance(exc, ValueError):
+        print(f"{prog}: error: {exc}", file=sys.stderr)
+        return 2
+    # API / network / unexpected runtime error
+    print(f"{prog}: {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return 1
+
+
 def _print_summary(result: GoogleHealthSyncResult) -> None:
     mode = " (dry run, nothing written)" if result.dry_run else ""
     print(
@@ -1029,35 +1069,21 @@ def main(
     config.load_env_file(config.env_file_path(args.env_file))
     if args.start_date and args.end_date and args.start_date > args.end_date:
         parser.error("--from must be on or before --to")
+    start_date = args.start_date
+    if args.days is not None:
+        start_date = (args.end_date or _today_chicago()) - timedelta(days=args.days - 1)
     try:
         result = run_google_health_sync(
             args.db,
-            start_date=args.start_date,
+            start_date=start_date,
             end_date=args.end_date,
             dry_run=args.dry_run,
             token_path=args.token_path,
             http_client=http_client,
             sleep_fn=sleep_fn,
         )
-    except GoogleOAuthNotConfiguredError as exc:
-        # Re-authorizing cannot fix this: /auth/google/start needs the same client env vars.
-        print(f"fitbit-air-sync: Google OAuth client is not configured: {exc}", file=sys.stderr)
-        print(f"fitbit-air-sync: {NOT_CONFIGURED_CLI_HINT}", file=sys.stderr)
-        return 3
-    except GoogleAuthError as exc:
-        print(f"fitbit-air-sync: Google authorization required: {exc}", file=sys.stderr)
-        print(
-            f"fitbit-air-sync: token file: {resolve_token_path(args.token_path)}. "
-            "Open /auth/google/start to re-authorize (needed weekly in GCP Testing mode).",
-            file=sys.stderr,
-        )
-        return 3
-    except ValueError as exc:
-        print(f"fitbit-air-sync: error: {exc}", file=sys.stderr)
-        return 2
-    except Exception as exc:  # API / network / unexpected runtime error
-        print(f"fitbit-air-sync: sync failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
+    except Exception as exc:
+        return report_sync_error("fitbit-air-sync", exc, args.token_path)
     for warning in result.warnings:
         print(f"fitbit-air-sync: warning: {warning}", file=sys.stderr)
     _print_summary(result)
