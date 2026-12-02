@@ -141,7 +141,15 @@ def test_reset_replaces_all_sample_data_and_preserves_everything_else(
         )
     out = capsys.readouterr()
     assert rc == 0, out.err
-    assert _snapshot(path) == preserved_before
+    # The backfill records a manual google_health_sync run; every pre-existing row is kept.
+    after_snapshot = _snapshot(path)
+    for table in ("job_state", "job_runs"):
+        before_rows = preserved_before[table]
+        assert after_snapshot[table][: len(before_rows)] == before_rows  # sqlite_backup untouched
+        (new_row,) = after_snapshot[table][len(before_rows) :]
+        assert "google_health_sync" in new_row
+    other = tuple(t for t in PRESERVED_TABLES if t not in ("job_state", "job_runs"))
+    assert {t: after_snapshot[t] for t in other} == {t: preserved_before[t] for t in other}
 
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM workouts WHERE external_id IS NULL").fetchone()[0] == 0
@@ -303,10 +311,12 @@ def test_clear_only_needs_no_oauth_and_rejects_window_flags(tmp_path: Path) -> N
     with pytest.raises(ValueError):
         reset.reset_and_backfill(path, clear_only=True, days=5)
 
+    jobs_before = _snapshot(path, ("job_state", "job_runs"))
     rc = reset.main(["--db", str(path), "--clear-only", "--token-path", str(tmp_path / "missing.json")],
                     http_client=_no_http())
     assert rc == 0
     assert set(_counts(path).values()) == {0}
+    assert _snapshot(path, ("job_state", "job_runs")) == jobs_before
     assert _counts(path, ("journal_entries",))["journal_entries"] > 0
 
 

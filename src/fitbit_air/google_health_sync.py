@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from fitbit_air import db, scoring
+from fitbit_air import db, jobs, scoring
 from fitbit_air import google_health_db as ghdb
 from fitbit_air import config
 from fitbit_air.google_auth import (
@@ -35,6 +35,7 @@ from fitbit_air.google_auth import (
     GoogleOAuthNotConfiguredError,
     resolve_token_path,
 )
+from fitbit_air.timeutil import Clock, now_utc
 from fitbit_air.google_health_client import (
     DAILY_PAGE_SIZE,
     HEART_RATE_PAGE_SIZE,
@@ -53,6 +54,7 @@ DEFAULT_DB_PATH = config.DEFAULT_DB_PATH
 DEFAULT_INITIAL_LOOKBACK_DAYS = 14
 DEFAULT_CATCHUP_OVERLAP_DAYS = 1
 SYNC_STATE_ALL = "all"
+SYNC_JOB_NAME = "google_health_sync"
 
 DAILY_VITAL_TYPES: tuple[str, ...] = (
     "daily-resting-heart-rate",
@@ -218,8 +220,8 @@ def _today_chicago() -> date:
     return datetime.now(LOCAL_TZ).date()
 
 
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
+def _utc_now_iso(clock: Clock | None = None) -> str:
+    return now_utc(clock).replace(microsecond=0).isoformat()
 
 
 # --- Payload parsers ---------------------------------------------------------------------------
@@ -865,10 +867,10 @@ class _Sync:
         if "exercise" in self.types or "heart-rate" in self.types:
             self.exercise_and_heart_rate()
 
-    def record_state(self) -> None:
+    def record_state(self, clock: Clock | None = None) -> None:
         if self.dry_run:
             return
-        now = _utc_now_iso()
+        now = _utc_now_iso(clock)
         end_iso = self.end.isoformat()
         with self.conn:
             for data_type, summary in self.result.data_types.items():
@@ -904,6 +906,27 @@ class _Sync:
             pass
 
 
+def _record_sync_job(
+    conn: sqlite3.Connection,
+    started_at: datetime,
+    clock: Clock | None,
+    *,
+    detail: str | None = None,
+    error: str | None = None,
+) -> None:
+    jobs.record_job_run(
+        conn,
+        job_name=SYNC_JOB_NAME,
+        category="sync",
+        trigger="manual",
+        started_at=started_at,
+        finished_at=now_utc(clock),
+        status="ok" if error is None else "error",
+        error=error,
+        detail=detail,
+    )
+
+
 def run_google_health_sync(
     db_path: Path | str | None = None,
     *,
@@ -914,8 +937,13 @@ def run_google_health_sync(
     http_client: httpx.Client | None = None,
     data_types: Sequence[str] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    record_job: bool = True,
+    clock: Clock | None = None,
 ) -> GoogleHealthSyncResult:
     """Sync Google Health v4 data for an inclusive ``America/Chicago`` date window.
+
+    Unless ``dry_run`` or ``record_job=False``, the run is recorded as a manual
+    ``google_health_sync`` job in ``job_state`` / ``job_runs`` so "Last synced" updates.
 
     Raises :class:`~fitbit_air.google_auth.GoogleAuthError` (or subclasses) when
     re-authorization is needed or every requested data type is forbidden, and
@@ -933,22 +961,36 @@ def run_google_health_sync(
             result = GoogleHealthSyncResult(
                 db_path=resolved_db, start_date=start, end_date=end, dry_run=dry_run, windows=dict(windows)
             )
-            client = GoogleHealthClient(http, token_path=token_path, sleep_fn=sleep_fn)
-            client.authenticate()
-            sync = _Sync(conn, client, result, windows)
+            record = record_job and not dry_run
+            started_at = now_utc(clock)
             try:
-                sync.run()
+                client = GoogleHealthClient(http, token_path=token_path, sleep_fn=sleep_fn)
+                client.authenticate()
+                sync = _Sync(conn, client, result, windows)
+                try:
+                    sync.run()
+                except Exception as exc:
+                    sync.record_failure(exc)
+                    raise
+                forbidden = [s.data_type for s in result.data_types.values() if s.status == "forbidden"]
+                if forbidden and len(forbidden) == len(result.data_types):
+                    raise GoogleAuthError(
+                        "Google Health denied access (HTTP 403) to every requested data type; the "
+                        f"required scopes were not granted. {REAUTH_INSTRUCTIONS} and approve all permissions."
+                    )
+                result.status = "partial" if forbidden else "ok"
+                sync.record_state(clock)
             except Exception as exc:
-                sync.record_failure(exc)
+                if record:
+                    try:
+                        _record_sync_job(conn, started_at, clock, error=f"{type(exc).__name__}: {exc}"[:500])
+                    except sqlite3.Error:  # best effort: never mask the real failure
+                        pass
                 raise
-            forbidden = [s.data_type for s in result.data_types.values() if s.status == "forbidden"]
-            if forbidden and len(forbidden) == len(result.data_types):
-                raise GoogleAuthError(
-                    "Google Health denied access (HTTP 403) to every requested data type; the "
-                    f"required scopes were not granted. {REAUTH_INSTRUCTIONS} and approve all permissions."
-                )
-            result.status = "partial" if forbidden else "ok"
-            sync.record_state()
+            if record:
+                status = f"partial ({len(forbidden)} forbidden)" if forbidden else "ok"
+                detail = f"{start.isoformat()}..{end.isoformat()}: status={status}, workouts={len(result.workouts)}"
+                _record_sync_job(conn, started_at, clock, detail=detail)
             return result
     finally:
         if own_client:

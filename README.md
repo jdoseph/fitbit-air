@@ -359,6 +359,11 @@ uv run fitbit-air-sync --days 30
 uv run fitbit-air-sync --dry-run
 ```
 
+A successful sync (including one with some data types denied) updates "Last synced" right away in
+`GET /today`, `GET /status` and the iPhone app. It's recorded as a manual `google_health_sync` run in
+`job_state` / `job_runs`. A failed sync is recorded as an error but keeps the previous "Last synced"
+time. `--dry-run` never changes it.
+
 You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--days`, `--from`, `--to`, `--dry-run`, `--token-path`).
 
 ### 4b. Switch from sample data to your real history
