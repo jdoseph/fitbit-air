@@ -20,11 +20,13 @@ def test_migration_file_present() -> None:
     assert "005_sleep_vitals" in stems
     assert "006_coach_feed" in stems
     assert "007_journal" in stems
+    assert "008_trends_reports" in stems
     assert (
         stems.index("004_google_health")
         < stems.index("005_sleep_vitals")
         < stems.index("006_coach_feed")
         < stems.index("007_journal")
+        < stems.index("008_trends_reports")
     )
 
 
@@ -43,6 +45,7 @@ def test_init_db_creates_slice3_tables(tmp_path) -> None:
             "005_sleep_vitals",
             "006_coach_feed",
             "007_journal",
+            "008_trends_reports",
         ):
             assert version in versions
         applied_at = conn.execute(
@@ -112,6 +115,7 @@ def test_migrates_pre_slice3_database(tmp_path) -> None:
             "005_sleep_vitals",
             "006_coach_feed",
             "007_journal",
+            "008_trends_reports",
         ]
         assert {"job_state", "job_runs", "schema_migrations"} <= _tables(raw)
         assert raw.execute("SELECT rhr_bpm FROM daily_rhr").fetchone()[0] == 52.0

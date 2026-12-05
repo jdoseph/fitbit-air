@@ -1,0 +1,7 @@
+{
+  "dataPoints": [
+    { "dataPointName": "users/me/dataTypes/daily-vo2-max/dataPoints/2026-03-02", "dailyVo2Max": { "date": { "year": 2026, "month": 3, "day": 2 }, "estimated": false, "cardioFitnessLevel": "GOOD", "vo2Max": 48.2, "vo2MaxCovariance": 0.9 } },
+    { "dataPointName": "users/me/dataTypes/daily-vo2-max/dataPoints/2026-03-05", "dailyVo2Max": { "date": { "year": 2026, "month": 3, "day": 5 }, "estimated": true, "cardioFitnessLevel": "CARDIO_FITNESS_LEVEL_UNSPECIFIED", "vo2Max": 48.6 } },
+    { "dataPointName": "users/me/dataTypes/daily-vo2-max/dataPoints/2026-03-08", "dailyVo2Max": { "date": { "year": 2026, "month": 3, "day": 8 }, "estimated": false, "cardioFitnessLevel": "VERY_GOOD", "vo2Max": 49.1, "vo2MaxCovariance": 0.7 } }
+  ]
+}

@@ -17,6 +17,7 @@ from fitbit_air.coach_api import router as coach_router
 from fitbit_air.jobs import compute_freshness, job_status_out, list_job_states
 from fitbit_air.journal_api import router as journal_router
 from fitbit_air.sleep_vitals_api import router as sleep_vitals_router
+from fitbit_air.trends_api import router as trends_router
 from fitbit_air.models import (
     AcwrOut,
     ProfileOut,
@@ -47,6 +48,7 @@ app.include_router(google_auth.router)
 app.include_router(coach_router)
 app.include_router(journal_router)
 app.include_router(sleep_vitals_router)
+app.include_router(trends_router)
 
 
 def get_db_path() -> str:

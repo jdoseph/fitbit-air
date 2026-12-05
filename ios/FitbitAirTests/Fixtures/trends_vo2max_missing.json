@@ -1,0 +1,65 @@
+{
+  "metric": "vo2max",
+  "label": "VO2 Max",
+  "unit": "mL/kg/min",
+  "chart_type": "line",
+  "range": "week",
+  "granularity": "daily",
+  "start_date": "2026-02-23",
+  "end_date": "2026-03-01",
+  "status": "missing_data",
+  "detail": "No VO2 max data recorded in this window (requires synced GPS runs or daily-vo2-max permission).",
+  "summary": {
+    "average": null,
+    "min": null,
+    "max": null,
+    "latest": null,
+    "latest_date": null,
+    "non_null_days": 0,
+    "total_days": 7
+  },
+  "points": [
+    {
+      "bucket_start": "2026-02-23",
+      "bucket_end": "2026-02-23",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-24",
+      "bucket_end": "2026-02-24",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-25",
+      "bucket_end": "2026-02-25",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-26",
+      "bucket_end": "2026-02-26",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-27",
+      "bucket_end": "2026-02-27",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-28",
+      "bucket_end": "2026-02-28",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-03-01",
+      "bucket_end": "2026-03-01",
+      "value": null,
+      "sample_days": 0
+    }
+  ]
+}

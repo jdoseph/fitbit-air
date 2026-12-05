@@ -22,6 +22,8 @@ API_KEY_ENV = "ANTHROPIC_API_KEY"
 # the fake client uses them to produce deterministic brief vs ask output.
 TASK_BRIEF_MARKER = "## Task: morning brief"
 TASK_ASK_MARKER = "## Task: answer question"
+TASK_REPORT_MARKER = "## Task: period report"
+REPORT_PERIOD_PREFIX = "Report period: "
 TARGET_DATE_PREFIX = "Target date: "
 QUESTION_OPEN = "<question>"
 QUESTION_CLOSE = "</question>"
@@ -148,6 +150,15 @@ class _FakeMessages:
                     ),
                 }
                 payload["coach_note"] = f"Plan adjusted on {target} after question: {question}"
+        elif TASK_REPORT_MARKER in prompt:
+            match = re.search(rf"^{re.escape(REPORT_PERIOD_PREFIX)}.*$", prompt, re.MULTILINE)
+            period_line = match.group(0).strip() if match else REPORT_PERIOD_PREFIX.strip()
+            payload = {
+                "summary": (
+                    f"(fake coach) {period_line} summary: steady progress across tracked metrics; "
+                    "keep training aligned with your target load and recovery."
+                )
+            }
         else:
             payload = {
                 "card_type": "insight",

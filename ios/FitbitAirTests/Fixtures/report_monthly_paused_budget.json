@@ -1,0 +1,116 @@
+{
+  "period_type": "monthly",
+  "period_start": "2026-01-31",
+  "period_end": "2026-03-01",
+  "previous_period_start": "2026-01-01",
+  "previous_period_end": "2026-01-30",
+  "metrics": {
+    "recovery": {
+      "average": 72.4,
+      "previous_average": 69.8,
+      "change": 2.6,
+      "unit": "score",
+      "days_with_data": 28,
+      "previous_days_with_data": 27,
+      "status": "ok"
+    },
+    "readiness": {
+      "average": 68.9,
+      "previous_average": 66.1,
+      "change": 2.8,
+      "unit": "score",
+      "days_with_data": 28,
+      "previous_days_with_data": 27,
+      "status": "ok"
+    },
+    "strain": {
+      "average": 10.8,
+      "previous_average": 10.1,
+      "change": 0.7,
+      "unit": "strain",
+      "days_with_data": 30,
+      "previous_days_with_data": 29,
+      "status": "ok"
+    },
+    "sleep_score": {
+      "average": 83.0,
+      "previous_average": 80.5,
+      "change": 2.5,
+      "unit": "score",
+      "days_with_data": 30,
+      "previous_days_with_data": 29,
+      "status": "ok"
+    },
+    "sleep_duration": {
+      "average": 7.21,
+      "previous_average": 7.02,
+      "change": 0.19,
+      "unit": "hr",
+      "days_with_data": 30,
+      "previous_days_with_data": 29,
+      "status": "ok"
+    },
+    "hrv": {
+      "average": 63.0,
+      "previous_average": 60.4,
+      "change": 2.6,
+      "unit": "ms",
+      "days_with_data": 30,
+      "previous_days_with_data": 29,
+      "status": "ok"
+    },
+    "rhr": {
+      "average": 54.6,
+      "previous_average": 55.3,
+      "change": -0.7,
+      "unit": "bpm",
+      "days_with_data": 30,
+      "previous_days_with_data": 29,
+      "status": "ok"
+    },
+    "azm": {
+      "average": 28.5,
+      "previous_average": null,
+      "change": null,
+      "unit": "min",
+      "days_with_data": 12,
+      "previous_days_with_data": 0,
+      "status": "ok"
+    },
+    "steps": {
+      "average": 9876.0,
+      "previous_average": null,
+      "change": null,
+      "unit": "steps",
+      "days_with_data": 12,
+      "previous_days_with_data": 0,
+      "status": "ok"
+    }
+  },
+  "workouts": {
+    "count": 16,
+    "previous_count": 14,
+    "count_change": 2,
+    "total_minutes": 742.5,
+    "previous_total_minutes": 690.0,
+    "minutes_change": 52.5,
+    "tracked_days": 30,
+    "previous_tracked_days": 29,
+    "status": "ok"
+  },
+  "cardio_load": null,
+  "vo2max": {
+    "latest": null,
+    "latest_date": null,
+    "cardio_fitness_level": null,
+    "previous_latest": null,
+    "previous_latest_date": null,
+    "change": null,
+    "status": "missing_data",
+    "detail": "No VO2 max data recorded in this window (requires synced GPS runs or daily-vo2-max permission)."
+  },
+  "summary": null,
+  "summary_status": "paused_budget",
+  "summary_detail": "coach paused: budget reached",
+  "summary_created_at": null
+}

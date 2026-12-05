@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -277,5 +278,97 @@ def update_sync_state(
             last_error = excluded.last_error
         """,
         (data_type, last_synced_date, last_synced_at, last_status, last_error),
+    )
+    _done(conn, commit)
+
+
+# --- Slice 9: daily VO2 max (``daily-vo2-max`` / ``DailyVO2Max``) ---------------------------
+
+VALID_CARDIO_FITNESS_LEVELS = frozenset({"POOR", "FAIR", "AVERAGE", "GOOD", "VERY_GOOD", "EXCELLENT"})
+
+
+def _finite_float(value: Any) -> float | None:
+    """Finite non-bool number (or numeric string) as ``float``, else ``None``."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _vo2_date(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        return date(int(value["year"]), int(value["month"]), int(value["day"])).isoformat()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def parse_daily_vo2_max(
+    points: Sequence[dict[str, Any]],
+) -> dict[str, tuple[float, str | None, bool | None, float | None]]:
+    """``date_iso -> (vo2_max, cardio_fitness_level, estimated, vo2_max_covariance)``.
+
+    Skips points with a missing/invalid date or a ``vo2Max`` outside ``(0, 100]`` (proto3
+    zero defaults are never stored as real readings).
+    """
+    out: dict[str, tuple[float, str | None, bool | None, float | None]] = {}
+    for item in points:
+        if not isinstance(item, dict):
+            continue
+        payload = item.get("dailyVo2Max")
+        if not isinstance(payload, dict):
+            payload = item.get("dailyVO2Max")
+        if not isinstance(payload, dict):
+            continue
+        day = _vo2_date(payload.get("date"))
+        if day is None:
+            continue
+        vo2 = _finite_float(payload.get("vo2Max"))
+        if vo2 is None or not 0.0 < vo2 <= 100.0:
+            continue
+        raw_level = payload.get("cardioFitnessLevel")
+        level = raw_level.strip().upper() if isinstance(raw_level, str) else None
+        if level not in VALID_CARDIO_FITNESS_LEVELS:
+            level = None
+        raw_estimated = payload.get("estimated")
+        estimated = raw_estimated if isinstance(raw_estimated, bool) else None
+        covariance = _finite_float(payload.get("vo2MaxCovariance"))
+        if covariance is not None and covariance < 0.0:
+            covariance = None
+        out[day] = (vo2, level, estimated, covariance)
+    return out
+
+
+def upsert_daily_vo2_max(
+    conn: sqlite3.Connection,
+    day: DateLike,
+    vo2_max: float,
+    cardio_fitness_level: str | None = None,
+    estimated: bool | None = None,
+    vo2_max_covariance: float | None = None,
+    *,
+    commit: bool = True,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO daily_vo2_max (date, vo2_max, cardio_fitness_level, estimated, vo2_max_covariance)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (date) DO UPDATE SET
+            vo2_max = excluded.vo2_max,
+            cardio_fitness_level = excluded.cardio_fitness_level,
+            estimated = excluded.estimated,
+            vo2_max_covariance = excluded.vo2_max_covariance
+        """,
+        (
+            _iso(day),
+            vo2_max,
+            cardio_fitness_level,
+            None if estimated is None else int(bool(estimated)),
+            vo2_max_covariance,
+        ),
     )
     _done(conn, commit)
