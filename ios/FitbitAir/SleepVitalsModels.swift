@@ -379,4 +379,21 @@ enum SleepVitalsFormatting {
         let sign = rounded > 0 ? "+" : (rounded < 0 ? "-" : "")
         return sign + String(format: "%.2f", abs(rounded)) + " " + unit
     }
+
+    /// Plain-English Readiness breakdown subtitle:
+    /// - `recoveryScore: 63, debtPenalty: 25` -> `"Recovery 63, minus 25 pts for sleep debt"`
+    /// - `recoveryScore: 72, debtPenalty: 1`  -> `"Recovery 72, minus 1 pt for sleep debt"`
+    /// - `recoveryScore: 80, debtPenalty: 0`  -> `"Recovery 80"`
+    /// - `recoveryScore: 80, debtPenalty: nil` -> `"Recovery 80"`
+    /// - `recoveryScore: nil, debtPenalty: ...` -> `nil`
+    static func formatReadinessBreakdown(recoveryScore: Int?, debtPenalty: Int?) -> String? {
+        guard let recovery = recoveryScore else {
+            return nil
+        }
+        guard let penalty = debtPenalty, penalty > 0 else {
+            return "Recovery \(recovery)"
+        }
+        let unit = penalty == 1 ? "pt" : "pts"
+        return "Recovery \(recovery), minus \(penalty) \(unit) for sleep debt"
+    }
 }

@@ -97,8 +97,8 @@ EXPECTED_SLEEP = {
         "target_in_bed_min": 560,
         "basis": "personalized",
         "rationale": (
-            "Aim for 21:40 to get 530 min of sleep before your usual 07:00 wake time, "
-            "helping pay down 120 min of 7-day sleep debt."
+            "Aim for 9:40 PM to get 8h 50m of sleep before your usual 7:00 AM wake time, "
+            "helping pay down 2h 0m of 7-day sleep debt."
         ),
         "status": "ok",
         "detail": None,
@@ -394,6 +394,79 @@ def test_empty_db_sleep(client, db_path) -> None:
     assert coach["status"] == "ok" and coach["basis"] == "default_schedule"
     assert (coach["suggested_bedtime"], coach["target_wake_time"]) == ("22:30", "07:00")
     assert (coach["target_sleep_min"], coach["target_in_bed_min"]) == (480, 510)
+    assert coach["rationale"] == (
+        "Using a default 7:00 AM wake time and 8h 0m sleep need (+30m wind-down). "
+        "Log at least 4 nights with sleep times to personalize."
+    )
+
+
+# --- Bedtime coach rationale branches ------------------------------------------------------------
+
+# Erratic nights (CST = UTC-6): bedtimes alternate 20:00 / 02:00 and wakes 04:00 / 10:00, so
+# the mean wake is 07:00 but the combined SD exceeds 120 min (consistency 0).
+ERRATIC_NIGHTS = {
+    D - timedelta(days=3): ("2026-02-26T02:00:00Z", "2026-02-26T10:00:00Z"),
+    D - timedelta(days=2): ("2026-02-27T08:00:00Z", "2026-02-27T16:00:00Z"),
+    D - timedelta(days=1): ("2026-02-28T02:00:00Z", "2026-02-28T10:00:00Z"),
+    D: ("2026-03-01T08:00:00Z", "2026-03-01T16:00:00Z"),
+}
+
+# Consistent 23:00 -> 07:00 CST nights.
+STEADY_NIGHTS = {
+    D - timedelta(days=k): (
+        f"{(D - timedelta(days=k)).isoformat()}T05:00:00Z",
+        f"{(D - timedelta(days=k)).isoformat()}T13:00:00Z",
+    )
+    for k in range(3, -1, -1)
+}
+
+
+def seed_coach_nights(path: Path, nights: dict[date, tuple[str, str]]) -> None:
+    with closing(db.get_connection(path)) as conn:
+        for day, (start, end) in nights.items():
+            db.upsert_sleep(conn, day, 480, 480, 480)
+            svdb.upsert_sleep_stages(
+                conn,
+                day,
+                awake_min=0,
+                light_min=280,
+                deep_min=100,
+                rem_min=100,
+                start_time=start,
+                end_time=end,
+            )
+
+
+@pytest.mark.parametrize(
+    ("nights", "consistency", "rationale"),
+    [
+        (
+            ERRATIC_NIGHTS,
+            0,
+            "Aim for 10:30 PM to get 8h 0m of sleep before your usual 7:00 AM wake time. "
+            "Holding this bedtime will improve your weekly consistency (0/100).",
+        ),
+        (
+            STEADY_NIGHTS,
+            100,
+            "Aim for 10:30 PM to get 8h 0m of sleep before your usual 7:00 AM wake time.",
+        ),
+    ],
+    ids=["low_consistency", "plain_personalized"],
+)
+def test_sleep_bedtime_coach_rationale_branches(
+    client, db_path, nights, consistency, rationale
+) -> None:
+    seed_coach_nights(db_path, nights)
+    body = client.get("/sleep", params={"date": "2026-03-01"}).json()
+    assert body["consistency"]["value"] == consistency
+    assert body["consistency"]["typical_wake_time"] == "07:00"
+    assert body["need_and_debt"]["debt_min"] == 0
+    coach = body["bedtime_coach"]
+    assert coach["status"] == "ok" and coach["basis"] == "personalized"
+    assert (coach["suggested_bedtime"], coach["target_wake_time"]) == ("22:30", "07:00")
+    assert (coach["target_sleep_min"], coach["target_in_bed_min"]) == (480, 510)
+    assert coach["rationale"] == rationale
 
 
 def test_empty_db_vitals_and_readiness(client, db_path) -> None:

@@ -12,7 +12,9 @@ from fitbit_air import sleep_detail as sd
 from fitbit_air.scoring import RecoveryResult
 from fitbit_air.sleep_detail import (
     SleepNightInput,
+    format_clock_12h,
     format_clock_hhmm,
+    format_duration_hm,
     parse_local_clock_minutes,
     score_readiness,
     score_sleep_consistency,
@@ -228,6 +230,56 @@ def test_clock_helpers() -> None:
     assert format_clock_hhmm(419.6) == "07:00"
     with pytest.raises(ValueError):
         parse_local_clock_minutes("garbage")
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"),
+    [
+        (0, "12:00 AM"),
+        (1440, "12:00 AM"),
+        (5, "12:05 AM"),
+        (59, "12:59 AM"),
+        (60, "1:00 AM"),
+        (400, "6:40 AM"),
+        (420, "7:00 AM"),
+        (719, "11:59 AM"),
+        (720, "12:00 PM"),
+        (725, "12:05 PM"),
+        (780, "1:00 PM"),
+        (1235, "8:35 PM"),
+        (1300, "9:40 PM"),
+        (1439, "11:59 PM"),
+        (-90.0, "10:30 PM"),
+        (419.6, "7:00 AM"),
+    ],
+)
+def test_format_clock_12h(minutes, expected) -> None:
+    assert format_clock_12h(minutes) == expected
+
+
+@pytest.mark.parametrize(
+    ("minutes", "expected"),
+    [
+        (0, "0m"),
+        (1, "1m"),
+        (30, "30m"),
+        (45, "45m"),
+        (59, "59m"),
+        (60, "1h 0m"),
+        (120, "2h 0m"),
+        (300, "5h 0m"),
+        (420, "7h 0m"),
+        (480, "8h 0m"),
+        (540, "9h 0m"),
+        (65, "1h 5m"),
+        (125, "2h 5m"),
+        (315, "5h 15m"),
+        (574, "9h 34m"),
+        (-5, "0m"),
+    ],
+)
+def test_format_duration_hm(minutes, expected) -> None:
+    assert format_duration_hm(minutes) == expected
 
 
 # --- 4. Readiness ----------------------------------------------------------------------------
@@ -451,21 +503,39 @@ def test_bedtime_coach_worked_examples(
 
 def test_bedtime_coach_rationales() -> None:
     assert suggest_bedtime(480, None, None, 0).rationale == (
-        "Using a default 07:00 wake time and 480 min sleep need (+30 min wind-down). "
+        "Using a default 7:00 AM wake time and 8h 0m sleep need (+30m wind-down). "
         "Log at least 4 nights with sleep times to personalize."
     )
     # Thin history (< 4 nights) falls back even with a typical wake time.
     assert suggest_bedtime(480, 500, 400.0, 3).basis == "default_schedule"
     assert suggest_bedtime(480, 500, 420.0, 5, 65, 300).rationale == (
-        "Aim for 22:10 to get 500 min of sleep before your usual 07:00 wake time. "
+        "Aim for 10:10 PM to get 8h 20m of sleep before your usual 7:00 AM wake time. "
         "Holding this bedtime will improve your weekly consistency (65/100)."
     )
     assert suggest_bedtime(480, 555, 405.0, 7, 80, 300).rationale == (
-        "Aim for 21:00 to get 555 min of sleep before your usual 06:45 wake time, "
-        "helping pay down 300 min of 7-day sleep debt."
+        "Aim for 9:00 PM to get 9h 15m of sleep before your usual 6:45 AM wake time, "
+        "helping pay down 5h 0m of 7-day sleep debt."
     )
     assert suggest_bedtime(480, 500, 420.0, 5, 85, 0).rationale == (
-        "Aim for 22:10 to get 500 min of sleep before your usual 07:00 wake time."
+        "Aim for 10:10 PM to get 8h 20m of sleep before your usual 7:00 AM wake time."
+    )
+
+    # Prompt example: 24-hour times and raw minutes are gone from the prose.
+    prompt = suggest_bedtime(480, 574, 400.0, 7, 80, 315)
+    assert prompt.suggested_bedtime == "20:35"
+    assert prompt.target_wake_time == "06:40"
+    assert prompt.target_sleep_min == 574
+    assert prompt.rationale == (
+        "Aim for 8:35 PM to get 9h 34m of sleep before your usual 6:40 AM wake time, "
+        "helping pay down 5h 15m of 7-day sleep debt."
+    )
+
+    # After-midnight bedtime wraps to 12-hour "12:30 AM".
+    late = suggest_bedtime(480, 480, 540.0, 4, 75, 0)
+    assert late.suggested_bedtime == "00:30"
+    assert late.target_wake_time == "09:00"
+    assert late.rationale == (
+        "Aim for 12:30 AM to get 8h 0m of sleep before your usual 9:00 AM wake time."
     )
 
 

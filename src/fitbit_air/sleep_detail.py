@@ -377,6 +377,22 @@ def format_clock_hhmm(minutes_from_midnight: float) -> str:
     return f"{total // 60:02d}:{total % 60:02d}"
 
 
+def format_clock_12h(minutes_from_midnight: float) -> str:
+    """Format minutes after local midnight as 12-hour clock time (e.g. '8:35 PM')."""
+    total = round(minutes_from_midnight) % 1440
+    hour24, minute = divmod(total, 60)
+    hour12 = 12 if hour24 % 12 == 0 else hour24 % 12
+    suffix = "AM" if hour24 < 12 else "PM"
+    return f"{hour12}:{minute:02d} {suffix}"
+
+
+def format_duration_hm(minutes: int | float) -> str:
+    """Format a duration in minutes as 'Xh Ym' or 'Ym', matching iOS SleepVitalsFormatting.formatMinutes."""
+    total = max(0, round(minutes))
+    hours, rest = divmod(total, 60)
+    return f"{hours}h {rest}m" if hours > 0 else f"{rest}m"
+
+
 def _bed_centered(m: float) -> float:
     return m - 1440.0 if m >= 720.0 else m
 
@@ -702,27 +718,33 @@ def suggest_bedtime(
     suggested_bedtime = format_clock_hhmm(bed_rounded)
     target_wake_time = format_clock_hhmm(wake_rounded)
 
+    bed_label = format_clock_12h(bed_rounded)
+    wake_label = format_clock_12h(wake_rounded)
+    sleep_label = format_duration_hm(target_sleep_min)
+    buffer_label = format_duration_hm(IN_BED_BUFFER_MIN)
+
     if basis == "default_schedule":
         rationale = (
-            f"Using a default 07:00 wake time and {target_sleep_min} min sleep need "
-            "(+30 min wind-down). Log at least 4 nights with sleep times to personalize."
+            f"Using a default {wake_label} wake time and {sleep_label} sleep need "
+            f"(+{buffer_label} wind-down). Log at least 4 nights with sleep times to personalize."
         )
     elif consistency_score is not None and consistency_score < 70:
         rationale = (
-            f"Aim for {suggested_bedtime} to get {target_sleep_min} min of sleep before your "
-            f"usual {target_wake_time} wake time. Holding this bedtime will improve your "
+            f"Aim for {bed_label} to get {sleep_label} of sleep before your "
+            f"usual {wake_label} wake time. Holding this bedtime will improve your "
             f"weekly consistency ({consistency_score}/100)."
         )
     elif sleep_debt_min is not None and sleep_debt_min >= 60:
+        debt_label = format_duration_hm(sleep_debt_min)
         rationale = (
-            f"Aim for {suggested_bedtime} to get {target_sleep_min} min of sleep before your "
-            f"usual {target_wake_time} wake time, helping pay down {sleep_debt_min} min of "
+            f"Aim for {bed_label} to get {sleep_label} of sleep before your "
+            f"usual {wake_label} wake time, helping pay down {debt_label} of "
             "7-day sleep debt."
         )
     else:
         rationale = (
-            f"Aim for {suggested_bedtime} to get {target_sleep_min} min of sleep before your "
-            f"usual {target_wake_time} wake time."
+            f"Aim for {bed_label} to get {sleep_label} of sleep before your "
+            f"usual {wake_label} wake time."
         )
 
     return BedtimeCoachResult(

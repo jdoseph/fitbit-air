@@ -202,6 +202,11 @@ final class Slice05DecodingTests: XCTestCase {
         XCTAssertEqual(sleep.bedtimeCoach.suggestedBedtime, "21:40")
         XCTAssertEqual(sleep.bedtimeCoach.basis, .personalized)
         XCTAssertEqual(sleep.bedtimeCoach.targetInBedMin, 560)
+        XCTAssertEqual(
+            sleep.bedtimeCoach.rationale,
+            "Aim for 9:40 PM to get 8h 50m of sleep before your usual 7:00 AM wake time, "
+                + "helping pay down 2h 0m of 7-day sleep debt."
+        )
     }
 
     func testSleepDetailMissingFixture() throws {
@@ -219,6 +224,11 @@ final class Slice05DecodingTests: XCTestCase {
         XCTAssertEqual(sleep.bedtimeCoach.basis, .defaultSchedule)
         XCTAssertEqual(sleep.bedtimeCoach.suggestedBedtime, "22:30")
         XCTAssertEqual(sleep.bedtimeCoach.targetWakeTime, "07:00")
+        XCTAssertEqual(
+            sleep.bedtimeCoach.rationale,
+            "Using a default 7:00 AM wake time and 8h 0m sleep need (+30m wind-down). "
+                + "Log at least 4 nights with sleep times to personalize."
+        )
     }
 
     func testVitalsFixture() throws {
@@ -326,6 +336,11 @@ final class Slice05EndpointAndFormattingTests: XCTestCase {
         XCTAssertEqual(SleepVitalsFormatting.formatMinutes(465), "7h 45m")
         XCTAssertEqual(SleepVitalsFormatting.formatMinutes(45), "45m")
         XCTAssertEqual(SleepVitalsFormatting.formatMinutes(0), "0m")
+        XCTAssertEqual(SleepVitalsFormatting.formatMinutes(59), "59m")
+        XCTAssertEqual(SleepVitalsFormatting.formatMinutes(60), "1h 0m")
+        XCTAssertEqual(SleepVitalsFormatting.formatMinutes(125), "2h 5m")
+        XCTAssertEqual(SleepVitalsFormatting.formatMinutes(315), "5h 15m")
+        XCTAssertEqual(SleepVitalsFormatting.formatMinutes(574), "9h 34m")
     }
 
     func testFormatClockTime() {
@@ -334,9 +349,42 @@ final class Slice05EndpointAndFormattingTests: XCTestCase {
         XCTAssertEqual(SleepVitalsFormatting.formatClockTime("07:00"), "7:00 AM")
         XCTAssertEqual(SleepVitalsFormatting.formatClockTime("12:05"), "12:05 PM")
         XCTAssertEqual(SleepVitalsFormatting.formatClockTime("21:40"), "9:40 PM")
+        XCTAssertEqual(SleepVitalsFormatting.formatClockTime("12:00"), "12:00 PM")
+        XCTAssertEqual(SleepVitalsFormatting.formatClockTime("00:05"), "12:05 AM")
+        XCTAssertEqual(SleepVitalsFormatting.formatClockTime("20:35"), "8:35 PM")
+        XCTAssertEqual(SleepVitalsFormatting.formatClockTime("06:40"), "6:40 AM")
         for malformed in ["", "7", "25:00", "10:60", "aa:bb", "10:5", "10:30:00"] {
             XCTAssertEqual(SleepVitalsFormatting.formatClockTime(malformed), malformed)
         }
+    }
+
+    func testFormatReadinessBreakdown() {
+        XCTAssertEqual(
+            SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: 63, debtPenalty: 25),
+            "Recovery 63, minus 25 pts for sleep debt"
+        )
+        XCTAssertEqual(
+            SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: 80, debtPenalty: 5),
+            "Recovery 80, minus 5 pts for sleep debt"
+        )
+        XCTAssertEqual(
+            SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: 72, debtPenalty: 1),
+            "Recovery 72, minus 1 pt for sleep debt"
+        )
+        XCTAssertEqual(
+            SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: 80, debtPenalty: 0),
+            "Recovery 80"
+        )
+        XCTAssertEqual(
+            SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: 80, debtPenalty: nil),
+            "Recovery 80"
+        )
+        XCTAssertEqual(
+            SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: 80, debtPenalty: -3),
+            "Recovery 80"
+        )
+        XCTAssertNil(SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: nil, debtPenalty: 5))
+        XCTAssertNil(SleepVitalsFormatting.formatReadinessBreakdown(recoveryScore: nil, debtPenalty: nil))
     }
 
     func testFormatSignedDelta() {
