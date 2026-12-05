@@ -112,20 +112,19 @@ private struct ReadinessCard: View {
                 Text("\(value)")
                     .font(.system(size: 48, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                Text(Self.breakdown(readiness))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if let breakdown = SleepVitalsFormatting.formatReadinessBreakdown(
+                    recoveryScore: readiness.recoveryScore,
+                    debtPenalty: readiness.debtPenalty
+                ) {
+                    Text(breakdown)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 SleepVitalsMissingText(status: readiness.status, detail: readiness.detail)
             }
         }
-    }
-
-    static func breakdown(_ readiness: ReadinessInfo) -> String {
-        guard let recovery = readiness.recoveryScore, let penalty = readiness.debtPenalty, penalty > 0 else {
-            return "No sleep debt penalty"
-        }
-        return "Recovery \(recovery) − \(penalty) pt sleep debt"
     }
 
     static func color(for zone: RecoveryZone) -> Color {

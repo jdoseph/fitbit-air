@@ -60,7 +60,7 @@
     "target_sleep_min": 480,
     "target_in_bed_min": 510,
     "basis": "default_schedule",
-    "rationale": "Using a default 07:00 wake time and 480 min sleep need (+30 min wind-down). Log at least 4 nights with sleep times to personalize.",
+    "rationale": "Using a default 7:00 AM wake time and 8h 0m sleep need (+30m wind-down). Log at least 4 nights with sleep times to personalize.",
     "status": "ok",
     "detail": null
   }

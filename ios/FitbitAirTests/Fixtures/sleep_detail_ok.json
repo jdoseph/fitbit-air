@@ -60,7 +60,7 @@
     "target_sleep_min": 530,
     "target_in_bed_min": 560,
     "basis": "personalized",
-    "rationale": "Aim for 21:40 to get 530 min of sleep before your usual 07:00 wake time, helping pay down 120 min of 7-day sleep debt.",
+    "rationale": "Aim for 9:40 PM to get 8h 50m of sleep before your usual 7:00 AM wake time, helping pay down 2h 0m of 7-day sleep debt.",
     "status": "ok",
     "detail": null
   }
