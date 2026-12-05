@@ -18,6 +18,7 @@ DEFAULT_BACKUP_RETENTION = 14
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
 DEFAULT_STALE_HOURS = 4
+DEFAULT_SYNC_INTERVAL_HOURS = 2
 
 # Variables holding filesystem paths; ``~`` is expanded when loaded from the env file.
 PATH_KEYS = frozenset({"FITBIT_AIR_DB", "FITBIT_AIR_BACKUP_DIR", "FITBIT_AIR_ENV_FILE", "FITBIT_AIR_GOOGLE_TOKEN_PATH"})
@@ -116,3 +117,8 @@ def backup_retention() -> int:
 
 def stale_hours() -> int:
     return get_int("FITBIT_AIR_STALE_HOURS", DEFAULT_STALE_HOURS, minimum=1)
+
+
+def sync_interval_hours() -> int:
+    """Scheduled Google Health sync interval in hours (0 disables automatic sync)."""
+    return get_int("FITBIT_AIR_SYNC_INTERVAL_HOURS", DEFAULT_SYNC_INTERVAL_HOURS, minimum=0)
