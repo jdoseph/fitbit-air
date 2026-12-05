@@ -10,12 +10,15 @@ upserts them into SQLite, computing per-workout Banister TRIMP / Strain with
 from __future__ import annotations
 
 import argparse
+import datetime as dt_module
+import fcntl
 import os
 import sqlite3
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -55,6 +58,10 @@ DEFAULT_INITIAL_LOOKBACK_DAYS = 14
 DEFAULT_CATCHUP_OVERLAP_DAYS = 1
 SYNC_STATE_ALL = "all"
 SYNC_JOB_NAME = "google_health_sync"
+SYNC_SCHEDULE_START = dt_module.time(7, 0)
+SYNC_SCHEDULE_END = dt_module.time(21, 0)
+DEFAULT_CLI_LOCK_WAIT_SECONDS = 10.0
+LOCK_POLL_INTERVAL_SECONDS = 0.05
 
 DAILY_VITAL_TYPES: tuple[str, ...] = (
     "daily-resting-heart-rate",
@@ -572,6 +579,8 @@ def resolve_type_windows(
     types: Sequence[str],
     start_date: date | None,
     end_date: date | None,
+    *,
+    clock: Clock | None = None,
 ) -> dict[str, DateWindow]:
     """Inclusive ``America/Chicago`` fetch window per data type.
 
@@ -583,8 +592,11 @@ def resolve_type_windows(
 
     ``exercise`` and ``heart-rate`` share the earlier of their two starts: workouts are
     built from HR samples, so backfilling either one must re-fetch both.
+
+    With a ``clock``, "today" is that clock's ``America/Chicago`` date (deterministic
+    scheduled runs); otherwise the real current date.
     """
-    resolved_end = end_date or _today_chicago()
+    resolved_end = end_date or (now_utc(clock).astimezone(LOCAL_TZ).date() if clock is not None else _today_chicago())
     if start_date is not None:
         if start_date > resolved_end:
             raise ValueError(
@@ -906,6 +918,86 @@ class _Sync:
             pass
 
 
+# --- Concurrency guard -----------------------------------------------------------------------------
+
+
+class SyncInProgressError(RuntimeError):
+    """Another Google Health sync (this process or another one) holds the sync lock."""
+
+
+_SYNC_LOCK = threading.Lock()
+
+
+def sync_lock_path(db_path: Path | str) -> Path | None:
+    """Cross-process lock file next to the database (``None`` for ``:memory:``)."""
+    if str(db_path) == ":memory:":
+        return None
+    resolved = Path(db_path).expanduser().resolve()
+    return resolved.parent / f"{resolved.name}.sync.lock"
+
+
+@contextmanager
+def acquire_sync_lock(
+    db_path: Path | str,
+    *,
+    wait_seconds: float = 0.0,
+    poll_interval: float = LOCK_POLL_INTERVAL_SECONDS,
+) -> Iterator[Path | None]:
+    """Hold the in-process lock and an ``fcntl.flock`` on ``<db>.sync.lock`` for one sync.
+
+    Waits up to ``wait_seconds`` (``0`` = fail fast) and raises :class:`SyncInProgressError`
+    otherwise. The lock file is never unlinked; the OS releases ``flock`` if the process dies.
+    """
+    deadline = time.monotonic() + max(wait_seconds, 0.0)
+    if wait_seconds <= 0:
+        acquired = _SYNC_LOCK.acquire(blocking=False)
+    else:
+        acquired = _SYNC_LOCK.acquire(timeout=max(deadline - time.monotonic(), 0.0))
+    if not acquired:
+        raise SyncInProgressError("Another Google Health sync is already in progress.")
+    lock_file = None
+    locked = False
+    try:
+        lock_path = sync_lock_path(db_path)
+        if lock_path is not None:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_file = open(lock_path, "a+", encoding="utf-8")  # noqa: SIM115 - closed in finally
+            while True:
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        lock_file.close()
+                        lock_file = None
+                        raise SyncInProgressError(
+                            f"Another Google Health sync is already in progress (lock: {lock_path})."
+                        ) from None
+                    time.sleep(min(poll_interval, remaining))
+                else:
+                    locked = True
+                    break
+        yield lock_path
+    finally:
+        if lock_file is not None:
+            try:
+                if locked:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            finally:
+                lock_file.close()
+        _SYNC_LOCK.release()
+
+
+def _format_sync_detail(result: GoogleHealthSyncResult) -> str:
+    """``job_runs.detail`` shared by manual and scheduled runs."""
+    forbidden = sum(1 for s in result.data_types.values() if s.status == "forbidden")
+    status = f"partial ({forbidden} forbidden)" if forbidden else "ok"
+    return (
+        f"{result.start_date.isoformat()}..{result.end_date.isoformat()}: "
+        f"status={status}, workouts={len(result.workouts)}"
+    )
+
+
 def _record_sync_job(
     conn: sqlite3.Connection,
     started_at: datetime,
@@ -939,23 +1031,55 @@ def run_google_health_sync(
     sleep_fn: Callable[[float], None] = time.sleep,
     record_job: bool = True,
     clock: Clock | None = None,
+    lock_wait_seconds: float = 0.0,
 ) -> GoogleHealthSyncResult:
     """Sync Google Health v4 data for an inclusive ``America/Chicago`` date window.
 
     Unless ``dry_run`` or ``record_job=False``, the run is recorded as a manual
     ``google_health_sync`` job in ``job_state`` / ``job_runs`` so "Last synced" updates.
 
+    Non-dry runs hold :func:`acquire_sync_lock` (waiting up to ``lock_wait_seconds``) so
+    syncs never overlap; contention raises :class:`SyncInProgressError` without recording
+    anything. Dry runs take no lock and never touch disk.
+
     Raises :class:`~fitbit_air.google_auth.GoogleAuthError` (or subclasses) when
     re-authorization is needed or every requested data type is forbidden, and
     ``ValueError`` for an invalid window / data-type list.
     """
     types = _resolve_types(data_types)
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise ValueError(f"start date {start_date.isoformat()} is after end date {end_date.isoformat()}")
     resolved_db = _resolve_db_path(db_path)
+    if dry_run:
+        return _run_sync(
+            resolved_db, types, start_date=start_date, end_date=end_date, dry_run=True, token_path=token_path,
+            http_client=http_client, sleep_fn=sleep_fn, record_job=record_job, clock=clock,
+        )
+    with acquire_sync_lock(resolved_db, wait_seconds=lock_wait_seconds):
+        return _run_sync(
+            resolved_db, types, start_date=start_date, end_date=end_date, dry_run=False, token_path=token_path,
+            http_client=http_client, sleep_fn=sleep_fn, record_job=record_job, clock=clock,
+        )
+
+
+def _run_sync(
+    resolved_db: str,
+    types: tuple[str, ...],
+    *,
+    start_date: date | None,
+    end_date: date | None,
+    dry_run: bool,
+    token_path: Path | str | None,
+    http_client: httpx.Client | None,
+    sleep_fn: Callable[[float], None],
+    record_job: bool,
+    clock: Clock | None,
+) -> GoogleHealthSyncResult:
     own_client = http_client is None
     http = http_client or httpx.Client(timeout=30.0)
     try:
         with closing(_open_connection(resolved_db, dry_run)) as conn:
-            windows = resolve_type_windows(conn, types, start_date, end_date)
+            windows = resolve_type_windows(conn, types, start_date, end_date, clock=clock)
             start = min(w[0] for w in windows.values())
             end = max(w[1] for w in windows.values())
             result = GoogleHealthSyncResult(
@@ -988,13 +1112,57 @@ def run_google_health_sync(
                         pass
                 raise
             if record:
-                status = f"partial ({len(forbidden)} forbidden)" if forbidden else "ok"
-                detail = f"{start.isoformat()}..{end.isoformat()}: status={status}, workouts={len(result.workouts)}"
-                _record_sync_job(conn, started_at, clock, detail=detail)
+                _record_sync_job(conn, started_at, clock, detail=_format_sync_detail(result))
             return result
     finally:
         if own_client:
             http.close()
+
+
+# --- Scheduled job ---------------------------------------------------------------------------------
+
+
+def build_sync_schedule(interval_hours: int | None = None) -> jobs.ChicagoSchedule | None:
+    """Daytime ``America/Chicago`` slots 07:00..21:00 every ``interval_hours`` (``None`` if disabled)."""
+    hours = config.sync_interval_hours() if interval_hours is None else interval_hours
+    if hours <= 0:
+        return None
+    return jobs.ChicagoSchedule.every_n_hours(
+        start=SYNC_SCHEDULE_START, end=SYNC_SCHEDULE_END, step_hours=hours
+    )
+
+
+def build_google_health_sync_job(
+    *,
+    interval_hours: int | None = None,
+    token_path: Path | str | None = None,
+    http_client: httpx.Client | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> jobs.JobDefinition:
+    """``google_health_sync`` job: incremental sync; ``JobRunner`` records the run."""
+    schedule = build_sync_schedule(interval_hours)
+    if schedule is None:
+        raise ValueError("scheduled Google Health sync is disabled (interval_hours <= 0)")
+
+    def _handler(ctx: jobs.JobContext) -> str:
+        try:
+            result = run_google_health_sync(
+                ctx.db_path,
+                start_date=None,
+                end_date=None,
+                dry_run=False,
+                token_path=token_path,
+                http_client=http_client,
+                sleep_fn=sleep_fn,
+                record_job=False,
+                clock=lambda: ctx.now,
+                lock_wait_seconds=0.0,
+            )
+        except SyncInProgressError as exc:
+            raise jobs.JobSkipped(str(exc)) from exc
+        return _format_sync_detail(result)
+
+    return jobs.JobDefinition(name=SYNC_JOB_NAME, schedule=schedule, handler=_handler, category="sync")
 
 
 # --- CLI ------------------------------------------------------------------------------------------
@@ -1066,6 +1234,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def report_sync_error(prog: str, exc: BaseException | None, token_path: str | None, what: str = "sync") -> int:
     """Print ``exc`` with the matching hint to stderr; return the CLI exit code."""
+    if isinstance(exc, SyncInProgressError):
+        print(f"{prog}: another Google Health sync is already in progress; try again in a moment.", file=sys.stderr)
+        return 4
     if isinstance(exc, GoogleOAuthNotConfiguredError):
         # Re-authorizing cannot fix this: /auth/google/start needs the same client env vars.
         print(f"{prog}: Google OAuth client is not configured: {exc}", file=sys.stderr)
@@ -1105,6 +1276,7 @@ def main(
     *,
     http_client: httpx.Client | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    lock_wait_seconds: float = DEFAULT_CLI_LOCK_WAIT_SECONDS,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1123,6 +1295,7 @@ def main(
             token_path=args.token_path,
             http_client=http_client,
             sleep_fn=sleep_fn,
+            lock_wait_seconds=lock_wait_seconds,
         )
     except Exception as exc:
         return report_sync_error("fitbit-air-sync", exc, args.token_path)

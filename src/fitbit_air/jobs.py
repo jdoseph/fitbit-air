@@ -102,6 +102,10 @@ class JobDefinition:
     category: Category = "maintenance"
 
 
+class JobSkipped(Exception):
+    """Raised by a job handler to skip a run without recording an error or moving Last synced."""
+
+
 class JobRegistry:
     def __init__(self) -> None:
         self._jobs: dict[str, JobDefinition] = {}
@@ -185,7 +189,7 @@ def job_status_out(state: JobState) -> JobStatusOut:
 class JobRunResult:
     job_name: str
     trigger: Trigger
-    status: Literal["ok", "error"]
+    status: Literal["ok", "error", "skipped"]
     started_at: str
     finished_at: str
     detail: str | None = None
@@ -264,6 +268,19 @@ def record_job_run(
     )
 
 
+def clear_next_scheduled_at(conn: sqlite3.Connection, job_name: str, *, commit: bool = True) -> None:
+    """Forget a job's stored slot (e.g. it is no longer scheduled) so it cannot look overdue."""
+
+    def write() -> None:
+        conn.execute("UPDATE job_state SET next_scheduled_at = NULL WHERE job_name = ?", (job_name,))
+
+    if commit:
+        with conn:
+            write()
+    else:
+        write()
+
+
 # --- Runner ---------------------------------------------------------------------------
 
 
@@ -314,8 +331,10 @@ class JobRunner:
             detail = job.handler(
                 JobContext(job_name=job.name, db_path=str(self.db_path), now=started, trigger=trigger)
             )
+        except JobSkipped as exc:
+            return self._skip(job, trigger, started, exc)
         except Exception as exc:  # noqa: BLE001 - a failing job must never crash the server
-            error = f"{type(exc).__name__}: {exc}"
+            error = f"{type(exc).__name__}: {exc}"[:500]
             log.exception("job %s failed (%s)", job.name, trigger)
         status: Literal["ok", "error"] = "ok" if error is None else "error"
 
@@ -334,6 +353,27 @@ class JobRunner:
             )
         log.info("job %s %s (%s)", job.name, status, trigger)
         return result
+
+    def _skip(self, job: JobDefinition, trigger: Trigger, started: datetime, exc: JobSkipped) -> JobRunResult:
+        """Record nothing in ``job_runs`` / status columns; only advance an existing slot."""
+        reason = str(exc) or None
+        if trigger != "manual":
+            with closing(db.get_connection(self.db_path)) as conn, conn:
+                conn.execute(
+                    "UPDATE job_state SET next_scheduled_at = ? WHERE job_name = ?",
+                    (format_utc_iso(job.schedule.next_slot_after(started)), job.name),
+                )
+        finished = self._now()
+        log.info("job %s skipped (%s)%s", job.name, trigger, f": {reason}" if reason else "")
+        return JobRunResult(
+            job_name=job.name,
+            trigger=trigger,
+            status="skipped",
+            started_at=format_utc_iso(started),
+            finished_at=format_utc_iso(finished),
+            detail=reason,
+            error=None,
+        )
 
 
 class SchedulerThread(threading.Thread):

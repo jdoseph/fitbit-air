@@ -9,12 +9,39 @@ import sys
 from collections.abc import Sequence
 from contextlib import closing
 
-from fitbit_air import config, db
-from fitbit_air.jobs import JobRunner, SchedulerThread, build_default_registry
+from fitbit_air import config, db, google_auth, jobs
+from fitbit_air.google_health_sync import SYNC_JOB_NAME, build_google_health_sync_job
+from fitbit_air.jobs import JobRegistry, JobRunner, SchedulerThread, build_default_registry
 
 log = logging.getLogger("fitbit_air.server")
 
 SCHEDULER_INTERVAL_SECONDS = 60.0
+
+
+def build_server_registry(
+    *,
+    include_google_sync: bool | None = None,
+    sync_interval_hours: int | None = None,
+) -> JobRegistry:
+    """Default jobs plus ``google_health_sync`` when enabled and Google OAuth is configured."""
+    registry = build_default_registry()
+    interval = config.sync_interval_hours() if sync_interval_hours is None else sync_interval_hours
+    if interval <= 0:
+        log.info("scheduled google_health_sync is disabled (FITBIT_AIR_SYNC_INTERVAL_HOURS=0)")
+        return registry
+    if include_google_sync is None:
+        enabled = bool(google_auth.get_client_id() and google_auth.get_client_secret())
+    else:
+        enabled = include_google_sync
+    if enabled and not any(job.name == SYNC_JOB_NAME for job in registry.list_jobs()):
+        job = registry.register(build_google_health_sync_job(interval_hours=interval))
+        log.info(
+            "scheduled %s every %dh at %s America/Chicago",
+            SYNC_JOB_NAME,
+            interval,
+            ", ".join(t.strftime("%H:%M") for t in job.schedule.times),
+        )
+    return registry
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,7 +87,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     scheduler: SchedulerThread | None = None
     if not args.no_jobs:
-        runner = JobRunner(db_path, build_default_registry())
+        registry = build_server_registry()
+        if not any(job.name == SYNC_JOB_NAME for job in registry.list_jobs()):
+            # A no-longer-scheduled sync must not keep an old slot that later looks overdue.
+            with closing(db.get_connection(db_path)) as conn:
+                jobs.clear_next_scheduled_at(conn, SYNC_JOB_NAME)
+        runner = JobRunner(db_path, registry)
         scheduler = SchedulerThread(runner, interval=SCHEDULER_INTERVAL_SECONDS)
         scheduler.tick("catch_up")
         scheduler.start()

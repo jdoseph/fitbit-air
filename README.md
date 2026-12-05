@@ -366,6 +366,51 @@ time. `--dry-run` never changes it.
 
 You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--days`, `--from`, `--to`, `--dry-run`, `--token-path`).
 
+### 4a. Automatic scheduled sync
+
+While `fitbit-air-serve` (the Mac login service `com.jdoseph.fitbitair.server`) is running without
+`--no-jobs` and `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` are set in `~/.config/fitbit-air/env`,
+the server runs `google_health_sync` by itself at **07:00, 09:00, 11:00, 13:00, 15:00, 17:00, 19:00 and
+21:00 America/Chicago** (every 2 hours during the day). If the Mac was asleep or the server was off during
+one or more slots, it catches up **once** on wake or startup (no backlog replay). Each run is incremental:
+every data type resumes from its own last successful day minus 1 day (or the 14-day initial lookback).
+A successful run updates "Last synced" in `GET /today`, `GET /status` and the iPhone app.
+
+**Configuration** (optional, in `~/.config/fitbit-air/env`):
+
+```bash
+# Hours between daytime syncs (07:00-21:00 America/Chicago). Default 2.
+# 0 turns automatic sync off; the daily sqlite_backup keeps running.
+FITBIT_AIR_SYNC_INTERVAL_HOURS=2
+```
+
+For example `3` gives 07:00, 10:00, 13:00, 16:00, 19:00; `15` or more gives one sync a day at 07:00.
+
+**Overlap safety:** Only one sync runs at a time (a lock file next to the database,
+`fitbit_air.db.sync.lock`). Running `uv run fitbit-air-sync` while a scheduled sync is in progress is
+safe: the command waits up to 10 seconds for it to finish, then either runs normally or exits with code
+`4` ("another Google Health sync is already in progress"). A scheduled run that fires while a manual sync
+is running is skipped cleanly; it records no error and doesn't change "Last synced".
+
+**Expired token:** When the weekly GCP Testing-mode token expiry hits, the scheduled run records an error
+that shows up in `GET /status` (`jobs` -> `google_health_sync` -> `last_error`). The server keeps running
+and the last successful "Last synced" time is kept. Re-open `http://127.0.0.1:8000/auth/google/start` on
+the Mac and the next scheduled slot picks up again; no server restart is needed.
+
+**After pulling this change:**
+
+1. Pull the latest `main` and run `uv sync`.
+2. (Optional) Add `FITBIT_AIR_SYNC_INTERVAL_HOURS=...` to `~/.config/fitbit-air/env` only to change the
+   default of 2 hours (or `0` to disable). No plist reinstall is needed.
+3. Restart the login service:
+
+   ```bash
+   launchctl kickstart -k gui/$(id -u)/com.jdoseph.fitbitair.server
+   ```
+
+4. Verify: `GET /status` lists `google_health_sync` in `jobs` with a `next_scheduled_at`, and
+   `tail -n 30 ~/Library/Logs/fitbit-air/server.err.log` shows the `scheduled google_health_sync` line.
+
 ### 4b. Switch from sample data to your real history
 
 If you ran `fitbit-air-seed` before connecting Google Health, the fake sample days stay in the database:
