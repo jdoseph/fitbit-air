@@ -1,0 +1,65 @@
+{
+  "metric": "recovery",
+  "label": "Recovery",
+  "unit": "score",
+  "chart_type": "line",
+  "range": "week",
+  "granularity": "daily",
+  "start_date": "2026-02-23",
+  "end_date": "2026-03-01",
+  "status": "ok",
+  "detail": null,
+  "summary": {
+    "average": 75.2,
+    "min": 62.0,
+    "max": 86.0,
+    "latest": 80.0,
+    "latest_date": "2026-03-01",
+    "non_null_days": 5,
+    "total_days": 7
+  },
+  "points": [
+    {
+      "bucket_start": "2026-02-23",
+      "bucket_end": "2026-02-23",
+      "value": 72.0,
+      "sample_days": 1
+    },
+    {
+      "bucket_start": "2026-02-24",
+      "bucket_end": "2026-02-24",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-25",
+      "bucket_end": "2026-02-25",
+      "value": 62.0,
+      "sample_days": 1
+    },
+    {
+      "bucket_start": "2026-02-26",
+      "bucket_end": "2026-02-26",
+      "value": 76.0,
+      "sample_days": 1
+    },
+    {
+      "bucket_start": "2026-02-27",
+      "bucket_end": "2026-02-27",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2026-02-28",
+      "bucket_end": "2026-02-28",
+      "value": 86.0,
+      "sample_days": 1
+    },
+    {
+      "bucket_start": "2026-03-01",
+      "bucket_end": "2026-03-01",
+      "value": 80.0,
+      "sample_days": 1
+    }
+  ]
+}

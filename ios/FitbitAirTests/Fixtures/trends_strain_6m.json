@@ -1,0 +1,179 @@
+{
+  "metric": "strain",
+  "label": "Strain",
+  "unit": "strain",
+  "chart_type": "bar",
+  "range": "6m",
+  "granularity": "weekly",
+  "start_date": "2025-09-01",
+  "end_date": "2026-03-01",
+  "status": "ok",
+  "detail": null,
+  "summary": {
+    "average": 11.9,
+    "min": 8.0,
+    "max": 15.8,
+    "latest": 9.8,
+    "latest_date": "2026-03-01",
+    "non_null_days": 150,
+    "total_days": 182
+  },
+  "points": [
+    {
+      "bucket_start": "2025-09-01",
+      "bucket_end": "2025-09-07",
+      "value": 8.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-09-08",
+      "bucket_end": "2025-09-14",
+      "value": 10.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-09-15",
+      "bucket_end": "2025-09-21",
+      "value": 11.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-09-22",
+      "bucket_end": "2025-09-28",
+      "value": 13.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-09-29",
+      "bucket_end": "2025-10-05",
+      "value": 14.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-10-06",
+      "bucket_end": "2025-10-12",
+      "value": 8.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-10-13",
+      "bucket_end": "2025-10-19",
+      "value": 10.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-10-20",
+      "bucket_end": "2025-10-26",
+      "value": 11.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-10-27",
+      "bucket_end": "2025-11-02",
+      "value": 13.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-11-03",
+      "bucket_end": "2025-11-09",
+      "value": 14.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-11-10",
+      "bucket_end": "2025-11-16",
+      "value": null,
+      "sample_days": 0
+    },
+    {
+      "bucket_start": "2025-11-17",
+      "bucket_end": "2025-11-23",
+      "value": 10.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-11-24",
+      "bucket_end": "2025-11-30",
+      "value": 11.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-12-01",
+      "bucket_end": "2025-12-07",
+      "value": 13.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-12-08",
+      "bucket_end": "2025-12-14",
+      "value": 14.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-12-15",
+      "bucket_end": "2025-12-21",
+      "value": 8.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-12-22",
+      "bucket_end": "2025-12-28",
+      "value": 10.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2025-12-29",
+      "bucket_end": "2026-01-04",
+      "value": 11.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-01-05",
+      "bucket_end": "2026-01-11",
+      "value": 13.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-01-12",
+      "bucket_end": "2026-01-18",
+      "value": 14.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-01-19",
+      "bucket_end": "2026-01-25",
+      "value": 8.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-01-26",
+      "bucket_end": "2026-02-01",
+      "value": 10.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-02-02",
+      "bucket_end": "2026-02-08",
+      "value": 11.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-02-09",
+      "bucket_end": "2026-02-15",
+      "value": 13.4,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-02-16",
+      "bucket_end": "2026-02-22",
+      "value": 14.9,
+      "sample_days": 6
+    },
+    {
+      "bucket_start": "2026-02-23",
+      "bucket_end": "2026-03-01",
+      "value": 8.9,
+      "sample_days": 6
+    }
+  ]
+}

@@ -62,6 +62,7 @@ DAILY_VITAL_TYPES: tuple[str, ...] = (
     "daily-respiratory-rate",
     "daily-oxygen-saturation",
     "daily-sleep-temperature-derivations",
+    "daily-vo2-max",
 )
 ROLLUP_TYPES: tuple[str, ...] = ("steps", "active-zone-minutes")
 ALL_DATA_TYPES: tuple[str, ...] = (
@@ -704,6 +705,9 @@ class _Sync:
             summary.written = self._write_each(
                 temps, lambda d, v: ghdb.upsert_skin_temp(c, d, *v, commit=False)
             )
+        elif data_type == "daily-vo2-max":
+            vo2 = ghdb.parse_daily_vo2_max(points)
+            summary.written = self._write_each(vo2, lambda d, v: ghdb.upsert_daily_vo2_max(c, d, *v, commit=False))
 
     def sleep(self, summary: DataTypeSyncSummary) -> None:
         points = self.client.reconcile(

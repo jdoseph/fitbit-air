@@ -1,0 +1,126 @@
+{
+  "period_type": "weekly",
+  "period_start": "2026-02-23",
+  "period_end": "2026-03-01",
+  "previous_period_start": "2026-02-16",
+  "previous_period_end": "2026-02-22",
+  "metrics": {
+    "recovery": {
+      "average": 75.0,
+      "previous_average": 70.6,
+      "change": 4.4,
+      "unit": "score",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "readiness": {
+      "average": 71.2,
+      "previous_average": 68.0,
+      "change": 3.2,
+      "unit": "score",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "strain": {
+      "average": 11.4,
+      "previous_average": 10.2,
+      "change": 1.2,
+      "unit": "strain",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "sleep_score": {
+      "average": 84.3,
+      "previous_average": 81.0,
+      "change": 3.3,
+      "unit": "score",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "sleep_duration": {
+      "average": 7.35,
+      "previous_average": 7.05,
+      "change": 0.3,
+      "unit": "hr",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "hrv": {
+      "average": 64.5,
+      "previous_average": 61.2,
+      "change": 3.3,
+      "unit": "ms",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "rhr": {
+      "average": 54.1,
+      "previous_average": 55.0,
+      "change": -0.9,
+      "unit": "bpm",
+      "days_with_data": 7,
+      "previous_days_with_data": 7,
+      "status": "ok"
+    },
+    "azm": {
+      "average": null,
+      "previous_average": null,
+      "change": null,
+      "unit": "min",
+      "days_with_data": 0,
+      "previous_days_with_data": 0,
+      "status": "missing_data"
+    },
+    "steps": {
+      "average": null,
+      "previous_average": null,
+      "change": null,
+      "unit": "steps",
+      "days_with_data": 0,
+      "previous_days_with_data": 0,
+      "status": "missing_data"
+    }
+  },
+  "workouts": {
+    "count": 4,
+    "previous_count": 3,
+    "count_change": 1,
+    "total_minutes": 185.0,
+    "previous_total_minutes": 140.0,
+    "minutes_change": 45.0,
+    "tracked_days": 7,
+    "previous_tracked_days": 7,
+    "status": "ok"
+  },
+  "cardio_load": {
+    "status": "in",
+    "unit": "trimp",
+    "actual_load": 292.4,
+    "target_low": 238.0,
+    "target_high": 322.0,
+    "baseline_weekly_load": 280.0,
+    "prior_weeks_counted": 4,
+    "current_week_days": 7,
+    "detail": null
+  },
+  "vo2max": {
+    "latest": 49.1,
+    "latest_date": "2026-03-01",
+    "cardio_fitness_level": "VERY_GOOD",
+    "previous_latest": 48.2,
+    "previous_latest_date": "2026-02-20",
+    "change": 0.9,
+    "status": "ok",
+    "detail": null
+  },
+  "summary": "(fake coach) Report period: weekly 2026-02-23..2026-03-01 summary: steady progress across tracked metrics; keep training aligned with your target load and recovery.",
+  "summary_status": "ok",
+  "summary_detail": null,
+  "summary_created_at": "2026-03-01T14:00:00Z"
+}

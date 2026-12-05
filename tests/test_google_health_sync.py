@@ -40,6 +40,7 @@ FIXTURE_FILES: dict[str, str] = {
     "daily-respiratory-rate": "daily_respiratory_rate.json",
     "daily-oxygen-saturation": "daily_oxygen_saturation.json",
     "daily-sleep-temperature-derivations": "daily_sleep_temperature_derivations.json",
+    "daily-vo2-max": "daily_vo2_max.json",
     "steps": "steps_daily_rollup.json",
     "active-zone-minutes": "active_zone_minutes_daily_rollup.json",
     "exercise": "exercise.json",
@@ -53,6 +54,7 @@ ALL_TABLES = (
     "daily_respiratory_rate",
     "daily_spo2",
     "daily_skin_temp",
+    "daily_vo2_max",
     "daily_activity",
     "hr_samples",
     "workouts",
@@ -116,6 +118,7 @@ _DAILY_TYPES = (
     "daily-respiratory-rate",
     "daily-oxygen-saturation",
     "daily-sleep-temperature-derivations",
+    "daily-vo2-max",
 )
 # data type -> {documented filter field: "physical" | "civil" | "date"}
 DOCUMENTED_FILTER_FIELDS: dict[str, dict[str, str]] = {
@@ -469,10 +472,11 @@ def test_full_fixture_sync_api_contract_and_all_ten_data_types(tmp_path: Path, t
         "daily_respiratory_rate": 8,
         "daily_spo2": 7,  # intentional gap on 2026-03-05
         "daily_skin_temp": 8,
+        "daily_vo2_max": 3,
         "daily_activity": 8,
         "hr_samples": 18,  # 12 on 2026-03-08 + 6 around the 2026-03-06 ride
         "workouts": 3,
-        "google_health_sync_state": 11,  # 10 types + "all"
+        "google_health_sync_state": 12,  # 11 types + "all"
     }
 
     with closing(db.get_connection(db_path)) as conn:
