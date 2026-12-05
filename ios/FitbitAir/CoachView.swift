@@ -8,18 +8,35 @@ struct CoachView: View {
     @AppStorage("backendAPIToken") private var backendAPIToken: String = ""
     @StateObject private var viewModel = CoachViewModel()
     @State private var isShowingSettings = false
+    @FocusState private var isAskFieldFocused: Bool
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    AskBox(viewModel: viewModel) {
-                        Task { await viewModel.submitQuestion(baseURL: backendBaseURL, token: backendAPIToken) }
+                ZStack(alignment: .top) {
+                    // Non-hit-testing filler so the tap-to-dismiss background below
+                    // covers the empty area under short feeds, not just the content.
+                    Color.clear
+                        .containerRelativeFrame(.vertical)
+                    VStack(alignment: .leading, spacing: 16) {
+                        AskBox(viewModel: viewModel, isFocused: $isAskFieldFocused) {
+                            Task { await viewModel.submitQuestion(baseURL: backendBaseURL, token: backendAPIToken) }
+                        }
+                        content
+                            // Simultaneous so Retry / Open Settings buttons still fire.
+                            .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
                     }
-                    content
+                    .padding()
                 }
-                .padding()
+                .frame(maxWidth: .infinity)
+                .background {
+                    // Taps on padding, gaps between cards, and empty space below the feed.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { dismissKeyboard() }
+                }
             }
+            .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await viewModel.refresh(baseURL: backendBaseURL, token: backendAPIToken)
             }
@@ -34,6 +51,10 @@ struct CoachView: View {
                     }
                     .accessibilityLabel("Settings")
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { dismissKeyboard() }
+                }
             }
             .sheet(isPresented: $isShowingSettings) {
                 SettingsSheet(backendBaseURL: $backendBaseURL, apiToken: $backendAPIToken) { savedURL, savedToken in
@@ -46,6 +67,10 @@ struct CoachView: View {
                 }
             }
         }
+    }
+
+    private func dismissKeyboard() {
+        isAskFieldFocused = false
     }
 
     @ViewBuilder
@@ -75,6 +100,7 @@ struct CoachView: View {
 
 private struct AskBox: View {
     @ObservedObject var viewModel: CoachViewModel
+    var isFocused: FocusState<Bool>.Binding
     let onSend: () -> Void
 
     var body: some View {
@@ -83,6 +109,7 @@ private struct AskBox: View {
                 TextField("Ask your coach…", text: $viewModel.questionText, axis: .vertical)
                     .lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
+                    .focused(isFocused)
                     .submitLabel(.send)
                     .onSubmit {
                         if viewModel.canSubmitQuestion { onSend() }
