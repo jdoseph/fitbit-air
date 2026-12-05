@@ -196,6 +196,87 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/status   # jobs + l
   tailscale serve reset
   ```
 
+## Sleep & Vitals
+
+Slice 5 adds a full Sleep screen (sleep stages, sleep need & 7-day sleep debt, weekly consistency, and a
+rule-based bedtime suggestion) and a Readiness & Vitals screen (a unified Readiness score from Recovery minus
+sleep debt, plus nightly breathing rate, blood oxygen, and skin temperature compared with your last 30 nights).
+Full design: [`docs/specs/slice-05-sleep-vitals.md`](docs/specs/slice-05-sleep-vitals.md).
+
+1. **Seed sample data:** `uv run fitbit-air-seed` fills the last 60 days (ending today) with sleep stages,
+   nightly vitals, a few out-of-range alert nights (including a skin-temperature warning today), and some
+   nights with no SpO2 reading (including yesterday), so every screen state is visible right away.
+2. **Try the new routes with your API token:**
+
+   ```bash
+   TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/sleep
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/vitals
+   curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/readiness
+   ```
+
+   Add `?date=YYYY-MM-DD` to look at another day; without it, each route uses today in `America/Chicago`.
+3. **Open it on your iPhone:** after updating/re-sideloading the latest unsigned `FitbitAir.ipa`, tap the
+   **Sleep** card on Today for stages, sleep need/debt, consistency, and tonight's bedtime suggestion, or tap
+   **Readiness & Vitals** for your unified Readiness score, nightly breathing rate, blood oxygen, skin
+   temperature, and any alerts. Alerts appear in the app only (no texts or push notifications), and a missing
+   SpO2 night is shown as missing data, never as an alert. Fitbit Air has no ECG.
+
+## Journal (Slice 7)
+
+A daily habit journal for 10 built-in habits (Alcohol, Late Caffeine, Late Meal, Screens Before Bed,
+Magnesium, Melatonin, Reading Before Bed, Stretching / Mobility, High Stress Day, Travel). For each
+habit and day you answer **Yes**, **No**, or leave it **Not logged** (skipped days are ignored, never
+counted as No). Days are calendar days in `America/Chicago`.
+
+### 1. Seed sample journal data
+
+```bash
+uv run fitbit-air-seed
+```
+
+This fills 60 days ending today in `America/Chicago` plus sample habit check-ins, so impacts show up
+right away. Re-running it replaces the sample check-ins with the same ones.
+
+### 2. Try it with `curl`
+
+```bash
+TOKEN="$(grep FITBIT_AIR_API_TOKEN ~/.config/fitbit-air/env | cut -d= -f2-)"
+
+# List the 10 built-in habits
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal/tags
+
+# Today's check-in (add ?date=YYYY-MM-DD for a past day)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal
+curl -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8000/journal?date=2026-03-01'
+
+# Log Yes (true), No (false), or clear (null) for one or more habits.
+# Habits you leave out are not changed; "date" is optional (defaults to today).
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"date": "2026-03-01", "entries": [{"tag_slug": "alcohol", "value": true}, {"tag_slug": "magnesium", "value": false}, {"tag_slug": "late_meal", "value": null}]}' \
+  http://127.0.0.1:8000/journal
+
+# Recovery and Sleep associations for every habit
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/journal/impact
+```
+
+### 3. Use the Journal tab on iPhone
+
+1. After this change is merged, download the updated unsigned `FitbitAir.ipa` from the **iOS** GitHub
+   Actions run and re-sideload it (same steps as [Sideload & weekly re-signing](#3-sideload--weekly-re-signing-with-sideloadly-free-apple-id)).
+2. Open the **Journal** tab at the bottom of the app (next to **Today** and **Coach**).
+3. **Check-in:** tap **Yes** or **No** for each habit. Tap the highlighted answer again to clear it
+   back to "Not logged". Use `<` / `>` to check or edit past days (you can't go past today), and
+   **Today** to jump back.
+4. **Impact:** shows which habits are associated with higher or lower Recovery and Sleep scores. It
+   compares your average score on days you logged **Yes** with days you logged **No**.
+
+**The 5/5 rule:** a habit only shows a number for a score once it has at least **5 Yes days and 5 No
+days** with that score available. Until then it is listed under **Not Enough Data Yet** with its
+progress (for example `4/5 yes · 6/5 no`). Recovery and Sleep are counted separately, and only days
+that have a score count. These are associations on days you logged a habit, not proof of cause and
+effect.
+
 ## Google Health Sync
 
 Fitbit Air imports real wearable data from the **Google Health API v4** (`https://health.googleapis.com`)
@@ -271,11 +352,58 @@ uv run fitbit-air-sync
 # Sync a specific inclusive America/Chicago date range:
 uv run fitbit-air-sync --from 2026-03-01 --to 2026-03-08
 
+# Re-sync the last N days ending today (or ending --to); can't be combined with --from:
+uv run fitbit-air-sync --days 30
+
 # Preview fetched counts and workout strain without modifying SQLite:
 uv run fitbit-air-sync --dry-run
 ```
 
-You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--from`, `--to`, `--dry-run`, `--token-path`).
+A successful sync (including one with some data types denied) updates "Last synced" right away in
+`GET /today`, `GET /status` and the iPhone app. It's recorded as a manual `google_health_sync` run in
+`job_state` / `job_runs`. A failed sync is recorded as an error but keeps the previous "Last synced"
+time. `--dry-run` never changes it.
+
+You can also run `uv run python -m fitbit_air.google_health_sync` with the same flags (`--db`, `--days`, `--from`, `--to`, `--dry-run`, `--token-path`).
+
+### 4b. Switch from sample data to your real history
+
+If you ran `fitbit-air-seed` before connecting Google Health, the fake sample days stay in the database:
+a normal sync only looks back 14 days and never removes the sample workouts. They skew the 28-day
+training-load (ACWR) baseline and the 30-day Recovery and vitals baselines. `fitbit-air-reset` fixes that:
+
+```bash
+# Preview: what would be cleared and fetched. Changes nothing, makes no backup.
+uv run fitbit-air-reset --dry-run
+
+# Back up, clear all wearable data, then pull the last 60 days from Google Health:
+uv run fitbit-air-reset
+
+# Pull a different amount of history (or use --from YYYY-MM-DD [--to YYYY-MM-DD]):
+uv run fitbit-air-reset --days 90
+
+# Also clear your journal check-ins (kept by default; Google Health can't restore them):
+uv run fitbit-air-reset --clear-journal
+
+# Only clear, without contacting Google (no sign-in needed):
+uv run fitbit-air-reset --clear-only
+```
+
+What it does, in order:
+
+1. Checks your Google sign-in first. If it's missing or expired, it exits with code `3` and changes nothing.
+2. Backs up the database to `~/.local/share/fitbit-air/backups/` (or `$FITBIT_AIR_BACKUP_DIR`, or
+   `--backup-dir PATH`) and prints the backup path. Skip it with `--no-backup`.
+3. Deletes every row in the wearable tables: sleep, sleep stages, resting HR, HRV, respiratory rate, SpO2,
+   skin temperature, steps/AZM, heart-rate samples, workouts, and the per-type sync cursors.
+4. Syncs the chosen window from Google Health.
+
+It never touches your profile (max HR, resting HR, sleep need), coach goals/plans/notes/feed, the coach
+API budget ledger, job history, or the journal habit list.
+
+If the sync fails after the clear, the command prints the backup path and the exact
+`uv run fitbit-air-sync --from ... --to ...` command that finishes the backfill without clearing again.
+Restore the backup instead by stopping the server and copying the backup file over `$FITBIT_AIR_DB`.
 
 ### 5. Weekly re-authorization
 
@@ -284,5 +412,3 @@ When `fitbit-air-sync` exits with code `3` reporting an expired token (`invalid_
 `http://127.0.0.1:8000/auth/google/start` in a browser on your Mac (convenient to do alongside the weekly iOS sideload).
 If it exits with code `3` because `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` are not set,
 re-authorizing won't help. Add both to `~/.config/fitbit-air/env` and restart the service first.
-
-

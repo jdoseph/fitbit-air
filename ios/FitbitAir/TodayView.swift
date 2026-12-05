@@ -49,7 +49,12 @@ struct TodayView: View {
             ProgressView("Loading today's metrics…")
                 .frame(maxWidth: .infinity, minHeight: 320)
         case .loaded(let response):
-            TodayDashboard(response: response, lastFetchedAt: viewModel.lastFetchedAt)
+            TodayDashboard(
+                response: response,
+                lastFetchedAt: viewModel.lastFetchedAt,
+                baseURL: backendBaseURL,
+                apiToken: backendAPIToken
+            )
         case .error(let message, let attemptedURL):
             ErrorStateView(
                 message: message,
@@ -70,6 +75,8 @@ struct TodayView: View {
 private struct TodayDashboard: View {
     let response: TodayResponse
     var lastFetchedAt: Date? = nil
+    var baseURL: String = TodayEndpoint.defaultBaseURL
+    var apiToken: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -120,14 +127,20 @@ private struct TodayDashboard: View {
                 detail: response.strain.detail
             )
 
-            MetricCard(
-                title: "Sleep",
-                systemImage: "bed.double.fill",
-                value: response.sleep.value.map { "\($0)" },
-                subtitle: nil,
-                status: response.sleep.status,
-                detail: response.sleep.detail
-            )
+            NavigationLink {
+                SleepDetailView(date: response.date, baseURL: baseURL, apiToken: apiToken)
+            } label: {
+                MetricCard(
+                    title: "Sleep",
+                    systemImage: "bed.double.fill",
+                    value: response.sleep.value.map { "\($0)" },
+                    subtitle: nil,
+                    status: response.sleep.status,
+                    detail: response.sleep.detail,
+                    showsDisclosure: true
+                )
+            }
+            .buttonStyle(.plain)
 
             MetricCard(
                 title: "ACWR",
@@ -138,6 +151,13 @@ private struct TodayDashboard: View {
                 detail: response.acwr.detail,
                 pill: response.acwr.zone?.displayLabel
             )
+
+            NavigationLink {
+                VitalsView(date: response.date, baseURL: baseURL, apiToken: apiToken)
+            } label: {
+                ReadinessVitalsEntryCard()
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -165,6 +185,7 @@ private struct MetricCard: View {
     var tint: Color? = nil
     var pill: String? = nil
     var isHero: Bool = false
+    var showsDisclosure: Bool = false
 
     private var isOK: Bool { status.isOK }
 
@@ -182,6 +203,11 @@ private struct MetricCard: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(Capsule().fill(pillBackground))
+                }
+                if showsDisclosure {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
             }
 
@@ -224,6 +250,36 @@ private struct MetricCard: View {
             return tint.opacity(0.45)
         }
         return Color(uiColor: .tertiarySystemFill)
+    }
+}
+
+/// Entry point to the Readiness & Vitals screen (Slice 5).
+private struct ReadinessVitalsEntryCard: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "heart.text.square.fill")
+                .font(.title2)
+                .foregroundStyle(.pink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Readiness & Vitals")
+                    .font(.headline)
+                Text("Unified readiness, breathing rate, SpO2 & skin temp")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+        )
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

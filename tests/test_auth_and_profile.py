@@ -24,6 +24,9 @@ PROTECTED = [
     ("GET", "/feed"),
     ("POST", "/coach/brief"),
     ("POST", "/coach/ask"),
+    ("GET", "/sleep"),
+    ("GET", "/vitals"),
+    ("GET", "/readiness"),
 ]
 DOCS_PATHS = ("/docs", "/openapi.json", "/redoc", "/docs/oauth2-redirect")
 TRAILING_SLASH_PATHS = ("/today/", "/profile/")

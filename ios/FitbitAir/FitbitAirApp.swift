@@ -15,6 +15,8 @@ struct FitbitAirApp: App {
                         .tabItem { Label("Today", systemImage: "heart.text.square") }
                     CoachView()
                         .tabItem { Label("Coach", systemImage: "sparkles") }
+                    JournalView()
+                        .tabItem { Label("Journal", systemImage: "checklist") }
                 }
             }
         }

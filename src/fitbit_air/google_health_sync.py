@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from fitbit_air import db, scoring
+from fitbit_air import db, jobs, scoring
 from fitbit_air import google_health_db as ghdb
 from fitbit_air import config
 from fitbit_air.google_auth import (
@@ -35,6 +35,7 @@ from fitbit_air.google_auth import (
     GoogleOAuthNotConfiguredError,
     resolve_token_path,
 )
+from fitbit_air.timeutil import Clock, now_utc
 from fitbit_air.google_health_client import (
     DAILY_PAGE_SIZE,
     HEART_RATE_PAGE_SIZE,
@@ -53,6 +54,7 @@ DEFAULT_DB_PATH = config.DEFAULT_DB_PATH
 DEFAULT_INITIAL_LOOKBACK_DAYS = 14
 DEFAULT_CATCHUP_OVERLAP_DAYS = 1
 SYNC_STATE_ALL = "all"
+SYNC_JOB_NAME = "google_health_sync"
 
 DAILY_VITAL_TYPES: tuple[str, ...] = (
     "daily-resting-heart-rate",
@@ -218,8 +220,8 @@ def _today_chicago() -> date:
     return datetime.now(LOCAL_TZ).date()
 
 
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
+def _utc_now_iso(clock: Clock | None = None) -> str:
+    return now_utc(clock).replace(microsecond=0).isoformat()
 
 
 # --- Payload parsers ---------------------------------------------------------------------------
@@ -865,10 +867,10 @@ class _Sync:
         if "exercise" in self.types or "heart-rate" in self.types:
             self.exercise_and_heart_rate()
 
-    def record_state(self) -> None:
+    def record_state(self, clock: Clock | None = None) -> None:
         if self.dry_run:
             return
-        now = _utc_now_iso()
+        now = _utc_now_iso(clock)
         end_iso = self.end.isoformat()
         with self.conn:
             for data_type, summary in self.result.data_types.items():
@@ -904,6 +906,27 @@ class _Sync:
             pass
 
 
+def _record_sync_job(
+    conn: sqlite3.Connection,
+    started_at: datetime,
+    clock: Clock | None,
+    *,
+    detail: str | None = None,
+    error: str | None = None,
+) -> None:
+    jobs.record_job_run(
+        conn,
+        job_name=SYNC_JOB_NAME,
+        category="sync",
+        trigger="manual",
+        started_at=started_at,
+        finished_at=now_utc(clock),
+        status="ok" if error is None else "error",
+        error=error,
+        detail=detail,
+    )
+
+
 def run_google_health_sync(
     db_path: Path | str | None = None,
     *,
@@ -914,8 +937,13 @@ def run_google_health_sync(
     http_client: httpx.Client | None = None,
     data_types: Sequence[str] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
+    record_job: bool = True,
+    clock: Clock | None = None,
 ) -> GoogleHealthSyncResult:
     """Sync Google Health v4 data for an inclusive ``America/Chicago`` date window.
+
+    Unless ``dry_run`` or ``record_job=False``, the run is recorded as a manual
+    ``google_health_sync`` job in ``job_state`` / ``job_runs`` so "Last synced" updates.
 
     Raises :class:`~fitbit_air.google_auth.GoogleAuthError` (or subclasses) when
     re-authorization is needed or every requested data type is forbidden, and
@@ -933,22 +961,36 @@ def run_google_health_sync(
             result = GoogleHealthSyncResult(
                 db_path=resolved_db, start_date=start, end_date=end, dry_run=dry_run, windows=dict(windows)
             )
-            client = GoogleHealthClient(http, token_path=token_path, sleep_fn=sleep_fn)
-            client.authenticate()
-            sync = _Sync(conn, client, result, windows)
+            record = record_job and not dry_run
+            started_at = now_utc(clock)
             try:
-                sync.run()
+                client = GoogleHealthClient(http, token_path=token_path, sleep_fn=sleep_fn)
+                client.authenticate()
+                sync = _Sync(conn, client, result, windows)
+                try:
+                    sync.run()
+                except Exception as exc:
+                    sync.record_failure(exc)
+                    raise
+                forbidden = [s.data_type for s in result.data_types.values() if s.status == "forbidden"]
+                if forbidden and len(forbidden) == len(result.data_types):
+                    raise GoogleAuthError(
+                        "Google Health denied access (HTTP 403) to every requested data type; the "
+                        f"required scopes were not granted. {REAUTH_INSTRUCTIONS} and approve all permissions."
+                    )
+                result.status = "partial" if forbidden else "ok"
+                sync.record_state(clock)
             except Exception as exc:
-                sync.record_failure(exc)
+                if record:
+                    try:
+                        _record_sync_job(conn, started_at, clock, error=f"{type(exc).__name__}: {exc}"[:500])
+                    except sqlite3.Error:  # best effort: never mask the real failure
+                        pass
                 raise
-            forbidden = [s.data_type for s in result.data_types.values() if s.status == "forbidden"]
-            if forbidden and len(forbidden) == len(result.data_types):
-                raise GoogleAuthError(
-                    "Google Health denied access (HTTP 403) to every requested data type; the "
-                    f"required scopes were not granted. {REAUTH_INSTRUCTIONS} and approve all permissions."
-                )
-            result.status = "partial" if forbidden else "ok"
-            sync.record_state()
+            if record:
+                status = f"partial ({len(forbidden)} forbidden)" if forbidden else "ok"
+                detail = f"{start.isoformat()}..{end.isoformat()}: status={status}, workouts={len(result.workouts)}"
+                _record_sync_job(conn, started_at, clock, detail=detail)
             return result
     finally:
         if own_client:
@@ -965,6 +1007,16 @@ def _parse_date(value: str) -> date:
         raise argparse.ArgumentTypeError(f"invalid date {value!r}; expected YYYY-MM-DD") from exc
 
 
+def _positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"invalid day count {value!r}; expected a positive integer")
+    return n
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fitbit-air-sync",
@@ -975,7 +1027,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="SQLite path (default: $FITBIT_AIR_DB from the env file, else ~/.local/share/fitbit-air/fitbit_air.db)",
     )
-    parser.add_argument(
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument(
+        "--days",
+        type=_positive_int,
+        default=None,
+        help="inclusive America/Chicago lookback in days ending --to (mutually exclusive with --from)",
+    )
+    window.add_argument(
         "--from",
         dest="start_date",
         type=_parse_date,
@@ -1005,6 +1064,29 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def report_sync_error(prog: str, exc: BaseException | None, token_path: str | None, what: str = "sync") -> int:
+    """Print ``exc`` with the matching hint to stderr; return the CLI exit code."""
+    if isinstance(exc, GoogleOAuthNotConfiguredError):
+        # Re-authorizing cannot fix this: /auth/google/start needs the same client env vars.
+        print(f"{prog}: Google OAuth client is not configured: {exc}", file=sys.stderr)
+        print(f"{prog}: {NOT_CONFIGURED_CLI_HINT}", file=sys.stderr)
+        return 3
+    if isinstance(exc, GoogleAuthError):
+        print(f"{prog}: Google authorization required: {exc}", file=sys.stderr)
+        print(
+            f"{prog}: token file: {resolve_token_path(token_path)}. "
+            "Open /auth/google/start to re-authorize (needed weekly in GCP Testing mode).",
+            file=sys.stderr,
+        )
+        return 3
+    if isinstance(exc, ValueError):
+        print(f"{prog}: error: {exc}", file=sys.stderr)
+        return 2
+    # API / network / unexpected runtime error
+    print(f"{prog}: {what} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return 1
+
+
 def _print_summary(result: GoogleHealthSyncResult) -> None:
     mode = " (dry run, nothing written)" if result.dry_run else ""
     print(
@@ -1029,35 +1111,21 @@ def main(
     config.load_env_file(config.env_file_path(args.env_file))
     if args.start_date and args.end_date and args.start_date > args.end_date:
         parser.error("--from must be on or before --to")
+    start_date = args.start_date
+    if args.days is not None:
+        start_date = (args.end_date or _today_chicago()) - timedelta(days=args.days - 1)
     try:
         result = run_google_health_sync(
             args.db,
-            start_date=args.start_date,
+            start_date=start_date,
             end_date=args.end_date,
             dry_run=args.dry_run,
             token_path=args.token_path,
             http_client=http_client,
             sleep_fn=sleep_fn,
         )
-    except GoogleOAuthNotConfiguredError as exc:
-        # Re-authorizing cannot fix this: /auth/google/start needs the same client env vars.
-        print(f"fitbit-air-sync: Google OAuth client is not configured: {exc}", file=sys.stderr)
-        print(f"fitbit-air-sync: {NOT_CONFIGURED_CLI_HINT}", file=sys.stderr)
-        return 3
-    except GoogleAuthError as exc:
-        print(f"fitbit-air-sync: Google authorization required: {exc}", file=sys.stderr)
-        print(
-            f"fitbit-air-sync: token file: {resolve_token_path(args.token_path)}. "
-            "Open /auth/google/start to re-authorize (needed weekly in GCP Testing mode).",
-            file=sys.stderr,
-        )
-        return 3
-    except ValueError as exc:
-        print(f"fitbit-air-sync: error: {exc}", file=sys.stderr)
-        return 2
-    except Exception as exc:  # API / network / unexpected runtime error
-        print(f"fitbit-air-sync: sync failed: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
+    except Exception as exc:
+        return report_sync_error("fitbit-air-sync", exc, args.token_path)
     for warning in result.warnings:
         print(f"fitbit-air-sync: warning: {warning}", file=sys.stderr)
     _print_summary(result)

@@ -1,0 +1,65 @@
+{
+  "date": "2026-02-28",
+  "respiratory_rate": {
+    "metric": "respiratory_rate",
+    "value": 15.1,
+    "unit": "breaths/min",
+    "baseline_mean": 15.0,
+    "baseline_sd": 1.0,
+    "baseline_days": 30,
+    "normal_low": 13.0,
+    "normal_high": 17.0,
+    "z_score": 0.1,
+    "alert_severity": "none",
+    "alert_direction": null,
+    "status": "ok",
+    "detail": null
+  },
+  "spo2": {
+    "metric": "spo2",
+    "value": null,
+    "unit": "%",
+    "baseline_mean": null,
+    "baseline_sd": null,
+    "baseline_days": 27,
+    "normal_low": null,
+    "normal_high": null,
+    "z_score": null,
+    "alert_severity": "none",
+    "alert_direction": null,
+    "status": "missing_data",
+    "detail": "No SpO2 reading recorded for this night (motion or low confidence may filter nights).",
+    "lower_bound_pct": null,
+    "upper_bound_pct": null
+  },
+  "skin_temp": {
+    "metric": "skin_temp",
+    "value": 0.52,
+    "unit": "°C",
+    "baseline_mean": 0.0,
+    "baseline_sd": 0.2,
+    "baseline_days": 30,
+    "normal_low": -0.4,
+    "normal_high": 0.4,
+    "z_score": 2.6,
+    "alert_severity": "warning",
+    "alert_direction": "high",
+    "status": "ok",
+    "detail": null,
+    "nightly_c": 34.32,
+    "baseline_c": 33.8
+  },
+  "alerts": [
+    {
+      "metric": "skin_temp",
+      "severity": "warning",
+      "direction": "high",
+      "value": 0.52,
+      "unit": "°C",
+      "baseline_mean": 0.0,
+      "baseline_sd": 0.2,
+      "z_score": 2.6,
+      "message": "Skin temperature +0.52 °C is 2.60 SD above your 30-day baseline."
+    }
+  ]
+}
